@@ -146,6 +146,8 @@ body.chat-hidden .hint{left:50%}
 
 <script>
 const $ = (id) => document.getElementById(id);
+const FRIDAY_TOKEN = window.FRIDAY_TOKEN || '';
+const authHeaders = (extra) => Object.assign({'X-FRIDAY-Token': FRIDAY_TOKEN}, extra || {});
 
 /* ---------- shared state ---------- */
 let uiState = 'idle', amp = 0, t = 0, DPR = 1, W = 0, H = 0;
@@ -265,7 +267,7 @@ function setState(s) {
 const ttsEl = $('tts');
 let voiceOn = true, currentVoice = '', ttsUrl = '';
 function loadVoices() {
-  fetch('/api/state').then(r => r.json()).then(d => {
+  fetch('/api/state', {headers: authHeaders()}).then(r => r.json()).then(d => {
     const sel = $('voiceSel');
     sel.innerHTML = '';
     (d.voices || []).forEach(v => {
@@ -287,7 +289,7 @@ function speak(text) {
   ttsEl.pause(); ttsEl.src = '';
   if (ttsUrl) { URL.revokeObjectURL(ttsUrl); ttsUrl = ''; }
   fetch('/api/speak', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
+    method: 'POST', headers: authHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify({ text: clean, voice: currentVoice })
   }).then(r => {
     if (!r.ok || r.status === 204) { if (!busy) setState('idle'); return; }
@@ -370,7 +372,7 @@ async function send(text) {
   const { wrap, b } = addMsg('bot', '…', true);
   try {
     const res = await fetch('/api/chat', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
+      method: 'POST', headers: authHeaders({'Content-Type': 'application/json'}),
       body: JSON.stringify({ text })
     });
     const d = await res.json();
@@ -398,7 +400,7 @@ async function send(text) {
 function setBody(txt) { $('bodyChip').textContent = txt || ''; }
 async function refreshState() {
   try {
-    const r = await fetch('/api/state');
+    const r = await fetch('/api/state', {headers: authHeaders()});
     const d = await r.json();
     setBody(d.body);
     $('bodyChip').title = d.model + ' · ctx ' + d.ctx;
@@ -417,7 +419,7 @@ $('mute').onclick = () => {
   if (!voiceOn) { try { ttsEl.pause(); } catch (e) {} }
 };
 $('reset').onclick = async () => {
-  await fetch('/api/reset', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}' });
+  await fetch('/api/reset', { method: 'POST', headers: authHeaders({'Content-Type': 'application/json'}), body: '{}' });
   $('log').innerHTML = '';
   setState('idle');
   flash('Cleared.');

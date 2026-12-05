@@ -10,9 +10,11 @@ What it is:
   * full FRIDAY agent loop behind it: files, PowerShell, web, memory, her real body sensors
   * binds to 127.0.0.1 only; nothing leaves the machine except a web search she chooses to run
 """
+import hmac
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import threading
@@ -29,6 +31,32 @@ HERE = Path(__file__).resolve().parent
 HTML_FILE = HERE / "friday_ui.html"
 SIMPLE_HTML_FILE = HERE / "simple_chat.html"
 MAX_SPEAK_CHARS = 2000
+
+# SEC-1: a page on another site must not be able to drive the full agent.
+# A random token per launch is injected into the served HTML; every /api call
+# must present it, and POSTs must be same-origin JSON.
+TOKEN = os.environ.get("FRIDAY_TOKEN") or secrets.token_urlsafe(24)
+ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+ALLOWED_ORIGINS = {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}
+
+
+def request_ok(method, path, headers):
+    """Return (ok, reason). Loopback Host, same-origin JSON POSTs, per-launch token."""
+    host = (headers.get("Host") or "").strip().lower()
+    if host not in ALLOWED_HOSTS:
+        return False, "bad Host"
+    if method == "POST":
+        ctype = (headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            return False, "Content-Type must be application/json"
+        origin = (headers.get("Origin") or "").strip().lower()
+        if origin and origin not in ALLOWED_ORIGINS:
+            return False, "bad Origin"
+    if urlparse(path).path.startswith("/api/"):
+        token = headers.get("X-FRIDAY-Token") or ""
+        if not hmac.compare_digest(token, TOKEN):
+            return False, "missing or bad token"
+    return True, ""
 
 _lock = threading.Lock()
 STATE = {"messages": []}
@@ -119,19 +147,31 @@ class TTS:
         return None
 
 
-TTS_ENGINE = TTS()
+if os.environ.get("FRIDAY_NO_TTS"):
+    class _NoTTS:
+        voice = ""
+        def available(self):
+            return False
+        def voices(self):
+            return []
+        def speak(self, text):
+            return None
+    TTS_ENGINE = _NoTTS()
+else:
+    TTS_ENGINE = TTS()
 
 
 def run_turn(user_text):
     """One full agent turn, reusing FRIDAY's tools + prompt. Returns (reply, trace)."""
     # Work on a copy so a failed turn never leaves a half-written conversation behind.
-    msgs = list(STATE["messages"])
+    # Compact first: the browser UI otherwise grows until the context overflows (F-2).
+    msgs = F.compact(list(STATE["messages"]))
     msgs.append({"role": "user", "content": user_text})
     trace, final_text, seen = [], "", {}
     for _ in range(F.MAX_TOOL_ROUNDS):
         r = F.chat_once(
             model=F.state["model"],
-            messages=[{"role": "system", "content": F.system_prompt()}] + msgs,
+            messages=[{"role": "system", "content": F.system_prompt()}] + msgs + [F.body_message()],
             tools=F.TOOLS, keep_alive=F.KEEP_ALIVE,
             options={"num_ctx": F.state["ctx"], "temperature": F.TEMPERATURE},
         )
@@ -168,6 +208,14 @@ def reset():
     F.state["summary"] = ""
 
 
+def _html_with_token(path):
+    html = path.read_text(encoding="utf-8")
+    snippet = f"<script>window.FRIDAY_TOKEN={json.dumps(TOKEN)};</script>"
+    if "</head>" in html:
+        return html.replace("</head>", snippet + "\n</head>", 1)
+    return snippet + html
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype="application/json; charset=utf-8"):
         data = body.encode("utf-8") if isinstance(body, str) else body
@@ -175,27 +223,34 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path in ("/", "/index.html", "/orb"):
+        ok, why = request_ok("GET", self.path, self.headers)
+        if not ok:
+            self._send(403, why, "text/plain; charset=utf-8")
+            return
+        route = urlparse(self.path).path
+        if route in ("/", "/index.html", "/orb"):
             try:
-                self._send(200, HTML_FILE.read_text(encoding="utf-8"), "text/html; charset=utf-8")
+                self._send(200, _html_with_token(HTML_FILE), "text/html; charset=utf-8")
             except Exception as e:
                 self._send(500, f"Missing friday_ui.html: {e}", "text/plain; charset=utf-8")
-        elif self.path == "/chat":
+        elif route == "/chat":
             try:
-                self._send(200, SIMPLE_HTML_FILE.read_text(encoding="utf-8"), "text/html; charset=utf-8")
+                self._send(200, _html_with_token(SIMPLE_HTML_FILE), "text/html; charset=utf-8")
             except Exception as e:
                 self._send(500, f"Missing simple_chat.html: {e}", "text/plain; charset=utf-8")
-        elif self.path == "/api/state":
+        elif route == "/api/state":
             self._send(200, json.dumps({
                 "name": F.NAME, "model": F.state["model"], "ctx": F.state["ctx"],
                 "body": F.body_status(), "tts": TTS_ENGINE.available(),
                 "voices": TTS_ENGINE.voices(), "current_voice": TTS_ENGINE.voice,
             }))
-        elif urlparse(self.path).path == "/api/speak":
+        elif route == "/api/speak":
             # GET ?text=...  -> returns WAV audio
             qs = parse_qs(urlparse(self.path).query)
             text = (qs.get("text", [""])[0] or "").strip()
@@ -209,13 +264,19 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, "not found", "text/plain; charset=utf-8")
 
     def do_POST(self):
+        ok, why = request_ok("POST", self.path, self.headers)
+        if not ok:
+            code = 415 if "Content-Type" in why else 403
+            self._send(code, why, "text/plain; charset=utf-8")
+            return
         length = int(self.headers.get("Content-Length", 0) or 0)
         raw = self.rfile.read(length) if length else b"{}"
         try:
             data = json.loads(raw or b"{}")
         except Exception:
             data = {}
-        if self.path == "/api/chat":
+        route = urlparse(self.path).path
+        if route == "/api/chat":
             text = (data.get("text") or "").strip()
             if not text:
                 self._send(200, json.dumps({"reply": "", "trace": [], "body": F.body_status()}))
@@ -226,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     reply, trace = f"My brain slipped: {e}", []
             self._send(200, json.dumps({"reply": reply, "trace": trace, "body": F.body_status()}))
-        elif self.path == "/api/speak":
+        elif route == "/api/speak":
             text = (data.get("text") or "").strip()
             voice = data.get("voice")
             if voice:
@@ -237,7 +298,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             audio, mime = out
             self._send(200, audio, mime)
-        elif self.path == "/api/reset":
+        elif route == "/api/reset":
             with _lock:
                 reset()
             self._send(200, json.dumps({"ok": True}))
