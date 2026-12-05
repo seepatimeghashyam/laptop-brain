@@ -10,17 +10,16 @@ What it is:
   * full FRIDAY agent loop behind it: files, PowerShell, web, memory, her real body sensors
   * binds to 127.0.0.1 only; nothing leaves the machine except a web search she chooses to run
 """
-import io
 import json
 import os
 import re
 import subprocess
 import sys
 import threading
-import wave
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import FRIDAY as F
 
@@ -29,45 +28,41 @@ PORT = 8765
 HERE = Path(__file__).resolve().parent
 HTML_FILE = HERE / "friday_ui.html"
 SIMPLE_HTML_FILE = HERE / "simple_chat.html"
-MODELS_DIR = HERE / "models" / "kokoro"
-KOKORO_MODEL = MODELS_DIR / "kokoro-v1.0.int8.onnx"
-KOKORO_VOICES = MODELS_DIR / "voices-v1.0.bin"
+MAX_SPEAK_CHARS = 2000
 
 _lock = threading.Lock()
 STATE = {"messages": []}
 
 # ---------------------------------------------------------------- TTS backend
 class TTS:
-    """Speak FRIDAY's replies. Kokoro (local neural) first, pyttsx3 fallback."""
+    """Speak FRIDAY's replies with the offline Windows (Sapi5) voice."""
 
     def __init__(self):
         self.engine = None
-        self.kokoro = None
         self.voice = os.environ.get("FRIDAY_VOICE", "")
         self.speed = float(os.environ.get("FRIDAY_TTS_SPEED", "1.0"))
-        self._pytts_voices = []
-        # pyttsx3 first: instant, offline, natural Windows voices
+        self._voices = []
         self._init_pyttsx3()
-        # kokoro as optional higher-quality fallback (CPU, slower - only if pyttsx3 missing)
-        if self.engine is None and KOKORO_MODEL.exists() and KOKORO_VOICES.exists():
-            self._init_kokoro()
 
     # ---- pyttsx3 (windows native, offline, instant) ----
     def _init_pyttsx3(self):
         try:
             import pyttsx3
             self.engine = pyttsx3.init()
-            vs = self._safe_voices()
+            self._voices = self._safe_voices()
             pick = None
-            for v in vs:
+            for v in self._voices:
                 n = (v.get("label", "") or "").lower()
                 if any(k in n for k in ("zira", "aria", "jenny", "female", "samantha", "neerja")):
                     pick = v["id"]
                     break
             if pick:
                 self.engine.setProperty("voice", pick)
+                if not self.voice:
+                    self.voice = pick
             self.engine.setProperty("rate", int(175 * self.speed))
-            print(f"[tts] pyttsx3 active: {self.voice or (vs[0]['label'] if vs else 'default')}")
+            label = next((v["label"] for v in self._voices if v["id"] == self.voice), None)
+            print(f"[tts] pyttsx3 active: {label or self.voice or (self._voices[0]['label'] if self._voices else 'default')}")
         except Exception as e:
             print(f"[tts] pyttsx3 unavailable ({e})")
             self.engine = None
@@ -78,72 +73,49 @@ class TTS:
             return []
         try:
             vs = self.engine.getProperty("voices") or []
-            self._pytts_voices = [{"id": getattr(v, "id", ""), "label": getattr(v, "name", "") or getattr(v, "id", "")} for v in vs]
+            return [{"id": getattr(v, "id", ""), "label": getattr(v, "name", "") or getattr(v, "id", "")} for v in vs]
         except Exception as e:
             print(f"[tts] voices enumeration failed ({e})")
-            self._pytts_voices = []
-        return self._pytts_voices
-
-    # ---- kokoro (offline neural, CPU-only, slower) ----
-    def _init_kokoro(self):
-        try:
-            from kokoro_onnx import Kokoro
-            self.kokoro = Kokoro(str(KOKORO_MODEL), str(KOKORO_VOICES))
-            if not self.voice:
-                self.voice = "af_bella"
-            print(f"[tts] kokoro neural voice: {self.voice}")
-        except Exception as e:
-            print(f"[tts] kokoro unavailable ({e})")
-            self.kokoro = None
+            return []
 
     def available(self):
-        return self.engine is not None or self.kokoro is not None
+        return self.engine is not None
 
     def voices(self):
-        """Return voice options for the UI."""
-        if self.engine is not None:
-            return self._safe_voices()[:8]
-        if self.kokoro is not None:
-            return [
-                {"id": "af_bella", "label": "Bella — lively"},
-                {"id": "af_heart", "label": "Heart — warm"},
-                {"id": "af_sarah", "label": "Sarah — clear"},
-                {"id": "af_nicole", "label": "Nicole — soft"},
-                {"id": "bf_emma", "label": "Emma — British"},
-            ]
-        return []
+        """Return voice options for the UI (cached at startup)."""
+        return list(self._voices[:8])
+
+    @staticmethod
+    def _clean(text):
+        """Strip markdown/code noise so speech sounds natural."""
+        text = re.sub(r"```.*?```", " ", text, flags=re.DOTALL)
+        text = re.sub(r"`([^`]*)`", r"\1", text)
+        text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+        text = re.sub(r"(?m)^\s*[-*]\s+", "", text)
+        text = re.sub(r"https?://\S+", " ", text)
+        text = re.sub(r"[*_#>~|]+", " ", text)
+        text = re.sub(r"\s+", " ", text)
+        return text.strip()[:MAX_SPEAK_CHARS]
 
     def speak(self, text):
         """Return (audio_bytes, mime) or None if no TTS."""
-        text = (text or "").strip()
-        if not text:
+        text = self._clean(text or "")
+        if not text or self.engine is None:
             return None
         # pyttsx3/Sapi5 is not thread-safe: run it in a separate process.
         try:
-            import subprocess
             cmd = [sys.executable, str(HERE / "tts_speak.py"), text]
             if self.voice:
                 cmd.append(self.voice)
             cmd.append(str(int(175 * self.speed)))
-            p = subprocess.run(cmd, capture_output=True, timeout=30)
-            data = p.stdout
-            if data:
-                return data, "audio/mpeg"
+            p = subprocess.run(cmd, capture_output=True, check=False, timeout=30)
+            if p.stdout:
+                return p.stdout, "audio/wav"
+            err = (p.stderr or b"").decode("utf-8", errors="replace").strip()
+            if err:
+                print(f"[tts] subprocess: {err[:200]}")
         except Exception as e:
             print(f"[tts] subprocess failed ({e})")
-        if self.kokoro is not None:
-            try:
-                samples, sample_rate = self.kokoro.create(
-                    text, voice=self.voice, speed=self.speed, lang="en-us")
-                buf = io.BytesIO()
-                with wave.open(buf, "wb") as w:
-                    w.setnchannels(1)
-                    w.setsampwidth(2)
-                    w.setframerate(sample_rate)
-                    w.writeframes((samples * 32767).astype("<i2").tobytes())
-                return buf.getvalue(), "audio/wav"
-            except Exception as e:
-                print(f"[tts] kokoro failed ({e})")
         return None
 
 
@@ -152,7 +124,8 @@ TTS_ENGINE = TTS()
 
 def run_turn(user_text):
     """One full agent turn, reusing FRIDAY's tools + prompt. Returns (reply, trace)."""
-    msgs = STATE["messages"]
+    # Work on a copy so a failed turn never leaves a half-written conversation behind.
+    msgs = list(STATE["messages"])
     msgs.append({"role": "user", "content": user_text})
     trace, final_text, seen = [], "", {}
     for _ in range(F.MAX_TOOL_ROUNDS):
@@ -164,6 +137,8 @@ def run_turn(user_text):
         )
         m = r.message
         text = (m.content or "").strip()
+        # Some models leak the tool result back into the visible text.
+        text = re.sub(r"<tool_response>.*?(?:</tool_response>|$)", "", text, flags=re.DOTALL).strip()
         calls = [(tc.function.name, F.norm_args(tc.function.arguments)) for tc in (m.tool_calls or [])]
         if not calls:
             calls, text = F.extract_tool_calls(text)
@@ -185,7 +160,7 @@ def run_turn(user_text):
             trace.append({"tool": name, "result": first[:200]})
             msgs.append({"role": "tool", "tool_name": name, "content": str(result)})
     STATE["messages"] = msgs
-    return final_text, trace
+    return final_text or "(I hit my tool limit without a final answer.)", trace
 
 
 def reset():
@@ -220,9 +195,8 @@ class Handler(BaseHTTPRequestHandler):
                 "body": F.body_status(), "tts": TTS_ENGINE.available(),
                 "voices": TTS_ENGINE.voices(), "current_voice": TTS_ENGINE.voice,
             }))
-        elif self.path.startswith("/api/speak"):
+        elif urlparse(self.path).path == "/api/speak":
             # GET ?text=...  -> returns WAV audio
-            from urllib.parse import urlparse, parse_qs
             qs = parse_qs(urlparse(self.path).query)
             text = (qs.get("text", [""])[0] or "").strip()
             out = TTS_ENGINE.speak(text)

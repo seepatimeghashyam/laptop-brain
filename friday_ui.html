@@ -8,93 +8,107 @@
 :root{
   --bg1:#04060e; --bg2:#0a0f22; --fg:#e8eefc; --dim:#8b97b8;
   --accent:#6ea8ff; --line:rgba(140,170,255,.16); --glass:rgba(14,20,38,.62);
+  --sidebar:min(420px,100vw);
 }
 *{box-sizing:border-box}
 html,body{height:100%; margin:0}
 body{
   font-family:"Segoe UI",system-ui,-apple-system,sans-serif; color:var(--fg);
   background:linear-gradient(160deg, var(--bg1), var(--bg2));
-  overflow:hidden; display:flex; flex-direction:column;
+  overflow:hidden;
 }
 body[data-state="listening"]{--accent:#22e3ff}
 body[data-state="thinking"]{--accent:#ffb86b}
 body[data-state="speaking"]{--accent:#c06bff}
 
-/* ---------- simple chat-only page ---------- */
-#simple{display:none; flex:1; flex-direction:column; height:100vh}
-#simple header{padding:16px 20px; border-bottom:1px solid var(--line)}
-#simple h1{margin:0; font-size:17px; letter-spacing:.2em; font-weight:600}
-#simple #simpleLog{flex:1; overflow-y:auto; padding:16px 20px; display:flex; flex-direction:column; gap:10px}
-#simple #simpleComposer{display:flex; gap:8px; padding:12px 20px; border-top:1px solid var(--line)}
-#simple #simpleInp{flex:1; background:transparent; border:none; outline:none; color:var(--fg); font-size:15px; padding:10px}
-#simple #simpleInp::placeholder{color:#66739a}
-#simple button{width:42px; height:42px; border-radius:12px; cursor:pointer; background:rgba(110,168,255,.10); border:1px solid var(--line); color:var(--fg); font-size:17px}
-#simple button:hover{background:rgba(110,168,255,.18)}
-
 /* ---------- orb page ---------- */
-#stage{position:fixed; inset:0; display:flex; align-items:center; justify-content:center; z-index:1}
+#stage{position:fixed; left:0; top:0; right:var(--sidebar); bottom:0;
+  display:flex; align-items:center; justify-content:center; z-index:1}
 #orb{display:block; filter:saturate(1.1)}
-#status{position:fixed; left:0; right:0; bottom:242px; text-align:center; font-size:11px;\n  letter-spacing:.30em; text-transform:uppercase; color:var(--accent); opacity:.85; transition:color .3s; z-index:4}
+#status{position:fixed; left:0; right:var(--sidebar); bottom:18%; text-align:center;
+  font-size:11px; letter-spacing:.30em; text-transform:uppercase; color:var(--accent);
+  opacity:.85; transition:color .3s; z-index:4; pointer-events:none}
 
 /* ---------- chat sidebar (full height) ---------- */
-#chatSidebar{position:fixed; right:0; top:0; bottom:0; width:min(420px,100vw);\n  display:flex; flex-direction:column; background:var(--glass);\n  border-left:1px solid var(--line); backdrop-filter:blur(16px); z-index:5; overflow:hidden}
-.chatHead{padding:16px 18px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:10px}
-.chatDot{width:8px; height:8px; border-radius:50%; background:var(--accent); box-shadow:0 0 10px var(--accent)}
+#chatSidebar{position:fixed; right:0; top:0; bottom:0; width:var(--sidebar);
+  display:flex; flex-direction:column; background:var(--glass);
+  border-left:1px solid var(--line); backdrop-filter:blur(16px);
+  z-index:5; overflow:hidden}
+.chatHead{padding:16px 18px; border-bottom:1px solid var(--line);
+  display:flex; align-items:center; gap:10px}
+.chatDot{width:8px; height:8px; border-radius:50%; background:var(--accent);
+  box-shadow:0 0 10px var(--accent)}
 .chatHead h2{margin:0; font-size:15px; letter-spacing:.1em; font-weight:600; flex:1}
-.chatHead button{width:34px; height:34px; border-radius:10px; cursor:pointer; background:rgba(110,168,255,.10); border:1px solid var(--line); color:var(--fg); font-size:14px}
+.chatHead button{width:34px; height:34px; border-radius:10px; cursor:pointer;
+  background:rgba(110,168,255,.10); border:1px solid var(--line); color:var(--fg);
+  font-size:14px}
 .chatHead button:hover{background:rgba(110,168,255,.18)}
-#log{flex:1; overflow-y:auto; padding:16px 18px 8px; display:flex; flex-direction:column; gap:10px}
+#log{flex:1; min-height:0; overflow-y:auto; padding:16px 18px 8px;
+  display:flex; flex-direction:column; gap:10px}
 #log::-webkit-scrollbar{width:8px}
 #log::-webkit-scrollbar-thumb{background:rgba(140,170,255,.18); border-radius:8px}
 .msg{display:flex}
 .msg.user{justify-content:flex-end}
 .msg.bot{justify-content:flex-start}
-.bubble{max-width:82%; padding:10px 14px; border-radius:14px; font-size:14.5px; line-height:1.45;\n  white-space:pre-wrap; word-wrap:break-word}
-.msg.bot .bubble{background:rgba(110,168,255,.10); border:1px solid rgba(110,168,255,.18);\n  border-bottom-right-radius:5px}
-.msg.user .bubble{background:linear-gradient(135deg,#2a4bd6,#6b3fd6); border-bottom-left-radius:5px}
+.bubble{max-width:82%; padding:10px 14px; border-radius:14px; font-size:14.5px;
+  line-height:1.45; white-space:pre-wrap; word-wrap:break-word}
+.msg.bot .bubble{background:rgba(110,168,255,.10); border:1px solid rgba(110,168,255,.18);
+  border-bottom-right-radius:5px}
+.msg.user .bubble{background:linear-gradient(135deg,#2a4bd6,#6b3fd6);
+  border-bottom-left-radius:5px}
 .bubble.typing{color:var(--dim); letter-spacing:.2em}
-.trace{margin-top:6px; font-size:11px; color:var(--dim);\n  font-family:ui-monospace,Consolas,monospace; opacity:.8; max-width:90%}
-#composer{display:flex; align-items:center; gap:8px; padding:12px 14px;\n  border-top:1px solid var(--line); background:rgba(6,10,22,.35)}
-#inp{flex:1; background:transparent; border:none; outline:none; color:var(--fg);\n  font-size:15px; padding:10px 6px}
+.trace{margin-top:6px; font-size:11px; color:var(--dim);
+  font-family:ui-monospace,Consolas,monospace; opacity:.8; max-width:90%}
+#composer{display:flex; flex-direction:column; gap:8px; padding:10px 14px;
+  border-top:1px solid var(--line); background:rgba(6,10,22,.35)}
+.composerRow{display:flex; align-items:center; gap:8px}
+.composerRow.tools{justify-content:flex-end}
+#inp{flex:1; min-width:0; background:transparent; border:none; outline:none;
+  color:var(--fg); font-size:15px; padding:10px 6px}
 #inp::placeholder{color:#66739a}
-button{display:grid; place-items:center; width:42px; height:42px; border-radius:12px;\n  cursor:pointer; background:rgba(110,168,255,.10); border:1px solid var(--line);\n  color:var(--fg); font-size:17px; transition:transform .12s, background .2s, border-color .2s}
+button{display:grid; place-items:center; width:42px; height:42px; border-radius:12px;
+  cursor:pointer; background:rgba(110,168,255,.10); border:1px solid var(--line);
+  color:var(--fg); font-size:17px; transition:transform .12s, background .2s, border-color .2s}
 button:hover{background:rgba(110,168,255,.18)}
 button:active{transform:scale(.94)}
 button.on{background:rgba(34,227,255,.18); border-color:rgba(34,227,255,.5); color:#9ff3ff}
 button:disabled{opacity:.4; cursor:default}
 #send{background:linear-gradient(135deg,#2a4bd6,#6b3fd6); border-color:transparent}
-#voiceSel{width:auto; padding:0 10px; font-size:13px; text-transform:none; letter-spacing:normal;\n  background:rgba(110,168,255,.10); border:1px solid var(--line); color:var(--fg)}
+#voiceSel{width:auto; max-width:160px; padding:0 6px; font-size:12px; text-transform:none;
+  letter-spacing:normal; background:rgba(110,168,255,.10); border:1px solid var(--line);
+  color:var(--fg); border-radius:10px; height:42px}
 #voiceSel option{background:var(--bg1)}
-.hint{position:fixed; left:50%; transform:translateX(-50%); bottom:8px; font-size:10.5px;\n  color:#5b6788; z-index:7; letter-spacing:.03em}
+.hint{position:fixed; left:calc((100vw - var(--sidebar)) / 2); transform:translateX(-50%);
+  bottom:8px; font-size:10.5px; color:#5b6788; z-index:7; letter-spacing:.03em;
+  pointer-events:none; white-space:nowrap}
+#openChat{position:fixed; right:18px; bottom:18px; z-index:6; width:48px; height:48px;
+  border-radius:50%; display:none; box-shadow:0 8px 30px rgba(0,0,0,.45)}
 
 /* ---------- header (orb page top bar) ---------- */
-header{position:fixed; inset:0 0 auto 0; display:flex; align-items:flex-start; justify-content:space-between;\n  padding:16px 22px; z-index:5; pointer-events:none}
+header{position:fixed; left:0; top:0; right:var(--sidebar); display:flex;
+  align-items:flex-start; justify-content:space-between; padding:16px 22px;
+  z-index:5; pointer-events:none}
 .brand{pointer-events:auto}
 .brand h1{margin:0; font-size:17px; letter-spacing:.32em; font-weight:600}
 .brand .sub{margin-top:3px; font-size:11px; color:var(--dim); letter-spacing:.04em}
-.chip{pointer-events:auto; font-size:11px; color:var(--dim); background:var(--glass);\n  border:1px solid var(--line); border-radius:999px; padding:6px 10px; backdrop-filter:blur(8px);\n  max-width:34vw; text-align:right; line-height:1.3}
+.chip{pointer-events:auto; font-size:11px; color:var(--dim); background:var(--glass);
+  border:1px solid var(--line); border-radius:999px; padding:6px 10px;
+  backdrop-filter:blur(8px); max-width:34vw; text-align:right; line-height:1.3}
 
 @media (max-width:760px){
-  #chatSidebar{width:100vw; position:fixed; z-index:6}
+  :root{--sidebar:100vw}
+  #stage,#status,header{right:0}
   .chip{display:none}
+  .hint{left:50%}
 }
+body.chat-hidden #stage,
+body.chat-hidden #status,
+body.chat-hidden header{right:0}
+body.chat-hidden .hint{left:50%}
 </style>
 </head>
 <body data-state="idle">
 
-<!-- ============ SIMPLE CHAT-ONLY PAGE ============ -->
-<div id="simple">
-  <header>
-    <h1>FRIDAY</h1>
-  </header>
-  <div id="simpleLog"></div>
-  <div id="simpleComposer">
-    <input id="simpleInp" autocomplete="off" placeholder="Say something…" />
-    <button id="simpleSend">➤</button>
-  </div>
-</div>
-
-<!-- ============ ORB PAGE ============ -->
 <header>
   <div class="brand">
     <h1>FRIDAY</h1>
@@ -114,21 +128,26 @@ header{position:fixed; inset:0 0 auto 0; display:flex; align-items:flex-start; j
   </div>
   <div id="log"></div>
   <div id="composer">
-    <button id="mic" title="push to talk">🎙</button>
-    <input id="inp" autocomplete="off" placeholder="Say something, or type…" />
-    <button id="send" title="send">➤</button>
-    <select id="voiceSel" title="voice"></select>
-    <button id="mute" class="on" title="voice on/off">🔊</button>
-    <button id="reset" title="clear conversation">⟳</button>
+    <div class="composerRow">
+      <button id="mic" title="push to talk">🎙</button>
+      <input id="inp" autocomplete="off" placeholder="Say something, or type…" />
+      <button id="send" title="send">➤</button>
+    </div>
+    <div class="composerRow tools">
+      <select id="voiceSel" title="voice"></select>
+      <button id="mute" class="on" title="voice on/off">🔊</button>
+      <button id="reset" title="clear conversation">⟳</button>
+    </div>
   </div>
 </div>
+<button id="openChat" title="open chat">💬</button>
 <audio id="tts" preload="none" style="display:none"></audio>
-<div class="hint">Enter to send · 🎙 to talk · replies spoken offline</div>
+<div class="hint">Enter to send · 🎙 to talk (browser mic needs internet) · replies spoken offline</div>
 
 <script>
 const $ = (id) => document.getElementById(id);
 
-/* ---------- shared chat state ---------- */
+/* ---------- shared state ---------- */
 let uiState = 'idle', amp = 0, t = 0, DPR = 1, W = 0, H = 0;
 let speaking = false, busy = false;
 const PALETTE = {
@@ -146,46 +165,12 @@ function hexA(hex, a) {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
-/* ---------- simple page wiring ---------- */
-function addSimpleMsg(role, text) {
-  const wrap = document.createElement('div');
-  wrap.className = 'msg ' + role;
-  const b = document.createElement('div');
-  b.className = 'bubble';
-  b.textContent = text;
-  wrap.appendChild(b);
-  $('simpleLog').appendChild(wrap);
-  $('simpleLog').scrollTop = $('simpleLog').scrollHeight;
-}
-async function simpleSend() {
-  const text = $('simpleInp').value.trim();
-  if (!text || busy) return;
-  $('simpleInp').value = '';
-  addSimpleMsg('user', text);
-  busy = true;
-  try {
-    const res = await fetch('/api/chat', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ text })
-    });
-    const d = await res.json();
-    addSimpleMsg('bot', d.reply || '(no answer)');
-    speak(d.reply || '');
-  } catch (e) {
-    addSimpleMsg('bot', 'My brain slipped: ' + e);
-  } finally {
-    busy = false;
-  }
-}
-$('simpleSend').onclick = simpleSend;
-$('simpleInp').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); simpleSend(); }
-});
-
 /* ---------- orb canvas ---------- */
 const canvas = $('orb'), ctx = canvas.getContext('2d');
 function resizeOrb() {
-  const size = Math.max(240, Math.min(430, Math.min(window.innerWidth, window.innerHeight) * 0.55));
+  const stage = $('stage');
+  const size = Math.max(200, Math.min(430,
+    Math.min(stage.clientWidth || window.innerWidth, stage.clientHeight || window.innerHeight) * 0.78));
   DPR = Math.min(window.devicePixelRatio || 1, 2);
   canvas.style.width = size + 'px';
   canvas.style.height = size + 'px';
@@ -197,16 +182,21 @@ window.addEventListener('resize', resizeOrb);
 resizeOrb();
 
 /* ---------- mic amplitude ---------- */
-let audioCtx = null, analyser = null, timeData = null;
+let audioCtx = null, analyser = null, timeData = null, micStream = null;
 async function initAudio() {
   if (analyser) return;
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
   audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-  const src = audioCtx.createMediaStreamSource(stream);
+  const src = audioCtx.createMediaStreamSource(micStream);
   analyser = audioCtx.createAnalyser();
   analyser.fftSize = 512;
   timeData = new Uint8Array(analyser.fftSize);
   src.connect(analyser);
+}
+function stopAudio() {
+  if (micStream) { try { micStream.getTracks().forEach(tr => tr.stop()); } catch (e) {} micStream = null; }
+  if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; }
+  analyser = null; timeData = null;
 }
 function micLevel() {
   if (!analyser || !timeData) return 0;
@@ -273,7 +263,7 @@ function setState(s) {
 
 /* ---------- voice out (offline TTS via /api/speak) ---------- */
 const ttsEl = $('tts');
-let voiceOn = true, currentVoice = '';
+let voiceOn = true, currentVoice = '', ttsUrl = '';
 function loadVoices() {
   fetch('/api/state').then(r => r.json()).then(d => {
     const sel = $('voiceSel');
@@ -285,14 +275,17 @@ function loadVoices() {
       sel.appendChild(o);
     });
     if (d.current_voice) currentVoice = d.current_voice;
+    else if (sel.options.length) currentVoice = sel.options[0].value;
   }).catch(() => {});
 }
 loadVoices();
+$('voiceSel').onchange = () => { currentVoice = $('voiceSel').value; };
 function speak(text) {
   if (!voiceOn || !text) return;
   const clean = text.replace(/\s+/g, ' ').slice(0, 900);
   if (!clean) return;
   ttsEl.pause(); ttsEl.src = '';
+  if (ttsUrl) { URL.revokeObjectURL(ttsUrl); ttsUrl = ''; }
   fetch('/api/speak', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({ text: clean, voice: currentVoice })
@@ -301,11 +294,11 @@ function speak(text) {
     return r.blob();
   }).then(blob => {
     if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    ttsEl.src = url;
+    ttsUrl = URL.createObjectURL(blob);
+    ttsEl.src = ttsUrl;
     const p = ttsEl.play();
-    if (p && p.catch) p.catch(() => {});
-    ttsEl.onended = () => { speaking = false; if (!busy) setState('idle'); URL.revokeObjectURL(url); };
+    if (p && p.catch) p.catch(() => { speaking = false; if (!busy) setState('idle'); });
+    ttsEl.onended = () => { speaking = false; if (!busy) setState('idle'); };
     ttsEl.onerror = () => { speaking = false; if (!busy) setState('idle'); };
     speaking = true; setState('speaking');
   }).catch(() => { speaking = false; if (!busy) setState('idle'); });
@@ -313,6 +306,13 @@ function speak(text) {
 
 /* ---------- voice in ---------- */
 let recog = null, recogOn = false, finalText = '';
+const MIC_ERRORS = {
+  network: 'voice input needs internet (Chrome sends audio to Google)',
+  'not-allowed': 'microphone permission denied',
+  'no-speech': 'I did not hear anything',
+  'audio-capture': 'no microphone found',
+  'service-not-allowed': 'browser speech service blocked',
+};
 function makeRecog() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) return null;
@@ -325,9 +325,14 @@ function makeRecog() {
     $('inp').value = txt.trim();
     if (e.results[e.results.length - 1].isFinal) finalText = txt.trim();
   };
-  r.onerror = (e) => { flash('mic: ' + e.error); };
+  r.onerror = (e) => {
+    finalText = '';
+    flash('mic: ' + (MIC_ERRORS[e.error] || e.error));
+    setState('idle');
+  };
   r.onend = () => {
     recogOn = false;
+    stopAudio();
     const txt = (finalText || $('inp').value).trim();
     finalText = '';
     if (txt) send(txt);
@@ -417,10 +422,19 @@ $('reset').onclick = async () => {
   setState('idle');
   flash('Cleared.');
 };
+function openChat() {
+  document.body.classList.remove('chat-hidden');
+  $('chatSidebar').style.display = 'flex';
+  $('openChat').style.display = 'none';
+  resizeOrb();
+}
 $('closeChat').onclick = () => {
+  document.body.classList.add('chat-hidden');
   $('chatSidebar').style.display = 'none';
-  $('stage').style.display = 'flex';
+  $('openChat').style.display = 'grid';
+  resizeOrb();
 };
+$('openChat').onclick = openChat;
 document.addEventListener('visibilitychange', () => { if (document.hidden) { try { ttsEl.pause(); } catch (e) {} } });
 
 refreshState();

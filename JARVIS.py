@@ -38,13 +38,12 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 from collections import Counter
 from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import urlencode, urlparse, parse_qs, unquote
+from urllib.parse import parse_qs, unquote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 import ollama
@@ -220,7 +219,15 @@ def speak(text):
         return
 
     def worker():
+        com = None
         try:
+            # pyttsx3/Sapi5 needs COM on the thread that uses it.
+            try:
+                import pythoncom
+                pythoncom.CoInitialize()
+                com = pythoncom
+            except Exception:
+                com = None
             import pyttsx3
             with _tts_lock:
                 eng = pyttsx3.init()
@@ -229,6 +236,12 @@ def speak(text):
                 eng.runAndWait()
         except Exception:
             pass
+        finally:
+            if com is not None:
+                try:
+                    com.CoUninitialize()
+                except Exception:
+                    pass
 
     threading.Thread(target=worker, daemon=True).start()
 
@@ -242,10 +255,10 @@ _SYM_SRC = {
            ("method", r"^\s+(?:async\s+)?(\w+)\s*\([^)]*\)\s*\{\s*$")],
     "c": [("type", r"^(?:typedef\s+)?(?:struct|enum|union|class)\s+(\w+)"),
           ("fn", r"^[A-Za-z_][\w\s\*:<>,&]*?\b(\w+)\s*\([^;]*\)\s*(?:const\s*)?\{?\s*$")],
-    "java": [("class", r"^\s*(?:public\s+|private\s+|protected\s+|abstract\s+|final\s+|static\s+)*"
-                       r"(?:class|interface|enum|record)\s+(\w+)"),
-             ("fn", r"^\s+(?:public|private|protected|static|final|abstract|synchronized|async|override)\s+"
-                    r"[\w<>\[\],\s\?]+?\s+(\w+)\s*\([^;]*\)\s*(?:throws\s+[\w,\s]+)?\{?\s*$")],
+    "java": [("class", (r"^\s*(?:public\s+|private\s+|protected\s+|abstract\s+|final\s+|static\s+)*"
+                         r"(?:class|interface|enum|record)\s+(\w+)")),
+             ("fn", (r"^\s+(?:public|private|protected|static|final|abstract|synchronized|async|override)\s+"
+                     r"[\w<>\[\],\s\?]+?\s+(\w+)\s*\([^;]*\)\s*(?:throws\s+[\w,\s]+)?\{?\s*$"))],
     "go": [("func", r"^func\s+(?:\([^)]*\)\s*)?(\w+)"), ("type", r"^type\s+(\w+)")],
     "rs": [("fn", r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)"),
            ("type", r"^\s*(?:pub\s+)?(?:struct|enum|trait|impl)\s+(\w+)")],
@@ -427,9 +440,9 @@ def read_symbol(path, name):
 def search_code(pattern, path="."):
     base = resolve(path)
     try:
-        rx = re.compile(pattern, re.I)
+        rx = re.compile(pattern, re.IGNORECASE)
     except re.error:
-        rx = re.compile(re.escape(pattern), re.I)
+        rx = re.compile(re.escape(pattern), re.IGNORECASE)
     hits, total = [], 0
     for p in iter_files(base):
         try:
@@ -494,7 +507,7 @@ def _ruff_check(p):
         return ""
     try:
         r = subprocess.run([ruff, "check", "--select", "F821,F822,F823,E9", "--output-format", "concise", str(p)],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, check=False, timeout=30)
         out = (r.stdout or r.stderr).strip()
         if r.returncode and out:
             return "CHECK: ruff found problems:\n" + cap(out, 800)
@@ -513,12 +526,12 @@ def check_file(p):
         if ext == ".json":
             json.loads(read_text(p))
         elif ext in (".js", ".mjs") and shutil.which("node"):
-            r = subprocess.run(["node", "--check", str(p)], capture_output=True, text=True, timeout=20)
+            r = subprocess.run(["node", "--check", str(p)], capture_output=True, text=True, check=False, timeout=20)
             if r.returncode:
                 return "CHECK FAILED: " + cap((r.stderr or r.stdout).strip(), 600)
         elif ext in (".c", ".cpp", ".cc") and shutil.which("gcc" if ext == ".c" else "g++"):
             r = subprocess.run([("gcc" if ext == ".c" else "g++"), "-fsyntax-only", str(p)],
-                               capture_output=True, text=True, timeout=30)
+                               capture_output=True, text=True, check=False, timeout=30)
             if r.returncode:
                 return "CHECK: compiler output (missing-header noise is possible):\n" + cap(r.stderr.strip(), 600)
         else:
@@ -571,11 +584,11 @@ def write_file(path, content, append="false"):
 
 
 def _reindent(lines, target):
-    first = next((l for l in lines if l.strip()), "")
+    first = next((ln for ln in lines if ln.strip()), "")
     cur = first[:len(first) - len(first.lstrip())]
     if cur == target:
         return lines
-    return [(target + l[len(cur):]) if l.startswith(cur) else l for l in lines]
+    return [(target + ln[len(cur):]) if ln.startswith(cur) else ln for ln in lines]
 
 
 def edit_file(path, old, new):
@@ -594,7 +607,7 @@ def edit_file(path, old, new):
         return f"ERROR: 'old' matches {cnt} places (lines {where}). Include more surrounding lines or use replace_lines."
     # whitespace-flexible match: compare lines with indentation/trailing spaces ignored
     t_lines = text.split("\n")
-    o_lines = [l.strip() for l in old.strip("\n").split("\n")]
+    o_lines = [ln.strip() for ln in old.strip("\n").split("\n")]
     hits = [i for i in range(len(t_lines) - len(o_lines) + 1)
             if [x.strip() for x in t_lines[i:i + len(o_lines)]] == o_lines]
     if len(hits) == 1:
@@ -605,8 +618,8 @@ def edit_file(path, old, new):
         return commit_write(p, "\n".join(t_lines), "edited (whitespace-flexible match)")
     if len(hits) > 1:
         return f"ERROR: 'old' matches {len(hits)} places ignoring whitespace. Include more context."
-    first = next((l.strip() for l in old.split("\n") if l.strip()), "")
-    stripped = [l.strip() for l in t_lines]
+    first = next((ln.strip() for ln in old.split("\n") if ln.strip()), "")
+    stripped = [ln.strip() for ln in t_lines]
     near = difflib.get_close_matches(first, stripped, n=2, cutoff=0.5)
     hint = "".join(f"\n  L{stripped.index(x) + 1}: {x[:120]}" for x in near)
     return ("ERROR: 'old' text not found. Copy it exactly from read_file output (without line numbers)."
@@ -701,7 +714,7 @@ def replace_symbol(path, name, source):
     def_line = lines[start - 1] if 0 <= start - 1 < len(lines) else ""
     indent = def_line[:len(def_line) - len(def_line.lstrip())]
     src_lines = source.split("\n")
-    first = next((l for l in src_lines if l.strip()), "")
+    first = next((ln for ln in src_lines if ln.strip()), "")
     decorators = [lines[d.lineno - 1] for d in getattr(node, "decorator_list", [])]
     if decorators and not first.lstrip().startswith("@"):
         src_lines = decorators + src_lines
@@ -746,7 +759,7 @@ def edit_symbol(path, name, body):
 # ---------------------------------------------------------------- git memory + test oracle
 def git(args, timeout=30):
     try:
-        r = subprocess.run(["git", *args], cwd=str(state["root"]), capture_output=True, text=True,
+        r = subprocess.run(["git", *args], cwd=str(state["root"]), capture_output=True, text=True, check=False,
                            encoding="utf-8", errors="replace", timeout=timeout)
         return r.returncode, ((r.stdout or "") + (("\n" + r.stderr) if r.stderr else "")).strip()
     except Exception as e:
@@ -831,7 +844,7 @@ def run_tests():
     print(f"\n  $ {' '.join(cmd)}")
     log(f"TESTS {' '.join(cmd)}")
     try:
-        r = subprocess.run(cmd, cwd=str(state["root"]), capture_output=True, text=True,
+        r = subprocess.run(cmd, cwd=str(state["root"]), capture_output=True, text=True, check=False,
                            encoding="utf-8", errors="replace", timeout=TEST_TIMEOUT)
         out = ((r.stdout or "") + (("\n" + r.stderr) if r.stderr else "")).strip() or "(no output)"
         return f"[tests exit {r.returncode}]\n" + cap(out, 1800, tail=True)
@@ -860,7 +873,7 @@ def run_command(command, timeout=None, force=False):
         return "Cancelled by user."
     log(f"CMD {command}")
     try:
-        r = subprocess.run(shell_argv(command), cwd=str(state["root"]), capture_output=True, text=True,
+        r = subprocess.run(shell_argv(command), cwd=str(state["root"]), capture_output=True, text=True, check=False,
                            encoding="utf-8", errors="replace", timeout=_int(timeout, CMD_TIMEOUT))
         out = ((r.stdout or "") + (("\n" + r.stderr) if r.stderr else "")).strip() or "(no output)"
         return cap(out, tail=True) + f"\n[exit {r.returncode}]"
@@ -926,7 +939,7 @@ def note(text, kind="note"):
     if kind == "lesson":
         return add_lesson(text) or "Lesson already known or too short."
     if kind == "memory" and not re.search(r"remember|save|note|keep in mind|don't forget|dont forget",
-                                          state.get("last_user", ""), re.I):
+                                          state.get("last_user", ""), re.IGNORECASE):
         return "ERROR: only save to long-term memory when the user asks you to remember something."
     if kind == "memory":
         with MEMORY_FILE.open("a", encoding="utf-8") as f:
@@ -1176,7 +1189,7 @@ def system_info():
     lines = [f"OS: {platform.platform()}", f"Working dir: {state['root']}"]
     try:
         cpu = subprocess.run(["powershell.exe", "-NoProfile", "-Command", "(Get-CimInstance Win32_Processor).Name"],
-                             capture_output=True, text=True, timeout=10).stdout.strip()
+                             capture_output=True, text=True, check=False, timeout=10).stdout.strip()
         if cpu:
             lines.append(f"CPU: {cpu}")
     except Exception:
@@ -1190,7 +1203,7 @@ def system_info():
         pass
     try:
         g = subprocess.run(["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
-                            "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10)
+                            "--format=csv,noheader,nounits"], capture_output=True, text=True, check=False, timeout=10)
         parts = [x.strip() for x in g.stdout.strip().split(",")]
         if len(parts) == 5:
             lines.append(f"GPU: {parts[0]} | load {parts[1]}% | VRAM {parts[2]} MiB used of {parts[3]} MiB | "
@@ -1256,11 +1269,11 @@ _PARAM_ORDER = {t["function"]["name"]: list(t["function"]["parameters"]["propert
 _REQUIRED = {t["function"]["name"]: t["function"]["parameters"]["required"] for t in _ALL_SPECS}
 
 WEB_RX = re.compile(r"\b(search|google|web|online|internet|news|latest|http|https|www|url|website|look up|"
-                    r"lookup|browse)\b", re.I)
-SYS_RX = re.compile(r"\b(system|specs?|ram|gpu|cpu|vram|battery|temperature|hardware|laptop)\b", re.I)
+                    r"lookup|browse)\b", re.IGNORECASE)
+SYS_RX = re.compile(r"\b(system|specs?|ram|gpu|cpu|vram|battery|temperature|hardware|laptop)\b", re.IGNORECASE)
 EDIT_RX = re.compile(r"\b(add|change|fix|edit|create|write|implement|update|refactor|replace|rename|delete|"
                      r"remove|make|build|modify|insert|append|generate|improve|convert|rewrite|patch|continue)\b",
-                     re.I)
+                     re.IGNORECASE)
 _EDIT_NAMES = {"edit_file", "replace_lines", "insert_after", "write_file",
                "replace_symbol", "edit_symbol"}
 
@@ -1311,7 +1324,7 @@ EDIT_TOOLS = {"write_file", "edit_file", "replace_lines", "insert_after", "repla
 
 _PLACEHOLDER_RX = re.compile(
     r"^\s*(?:<[^>]*>|\.{2,}|…|your[ _].*|function_name.*|class_name.*|symbol_name.*|"
-    r"path[/\\]?to[/\\]?file.*|.*_here|todo|tbd|n/?a|none|null)\s*$", re.I)
+    r"path[/\\]?to[/\\]?file.*|.*_here|todo|tbd|n/?a|none|null)\s*$", re.IGNORECASE)
 
 
 def _real_arg(val, key=None):
@@ -1370,7 +1383,7 @@ def is_error(result):
 # ---------------------------------------------------------------- text-JSON tool calls (qwen coder habit)
 _NAME_RX = "|".join(sorted(DISPATCH, key=len, reverse=True))
 _PSEUDO_LINE = re.compile(rf"^\s*(?:[$>]\s*|PS[^>\n]*>\s*)?`?({_NAME_RX})\b(.*)$")
-_FENCE = re.compile(r"`{3}[a-zA-Z]*[ \t]*\n?(.*?)(?:`{3}|$)", re.S)
+_FENCE = re.compile(r"`{3}[a-zA-Z]*[ \t]*\n?(.*?)(?:`{3}|$)", re.DOTALL)
 _INLINE = re.compile(rf"`({_NAME_RX})\b([^`\n]*)`")
 
 
@@ -1744,7 +1757,7 @@ def detect_stack(root):
         s += ". Entry: " + ", ".join(entry)
     readme = root / "README.md"
     if readme.exists():
-        first = next((l.strip("# ").strip() for l in read_small(readme, 400, tail=False).splitlines() if l.strip()), "")
+        first = next((ln.strip("# ").strip() for ln in read_small(readme, 400, tail=False).splitlines() if ln.strip()), "")
         if first:
             s += f". README: {first[:100]}"
     return s
@@ -1906,7 +1919,7 @@ def handle_slash(cmd):
     elif c == "/diff":
         print(run_command("git diff --stat", force=True))
     elif c == "/tokens":
-        s, t, h = context_report([])
+        s, t, _h = context_report([])
         print(f"system ~{s} | tools ~{t} | answer reserve {OUT_RESERVE} | context {state['ctx']}")
         print(f"left for conversation ~{state['ctx'] - s - t - OUT_RESERVE}")
     elif c == "/tools":
@@ -1936,10 +1949,10 @@ def handle_slash(cmd):
 _PATH_RX = (re.compile(r'"([A-Za-z]:[\\/][^"]+)"|([A-Za-z]:[\\/][^\s"\'<>|?*]+)') if os.name == "nt"
             else re.compile(r'"(/[^"]+)"|(/[\w.\-/]+)'))
 _OPEN_RX = re.compile(r"\b(project|folder|code|repo|understand|read|analy[sz]e|explain|review|work on|open|"
-                      r"look at|go through|map)\b", re.I)
+                      r"look at|go through|map)\b", re.IGNORECASE)
 _FIND_RX = re.compile(r"\b(?:find|search for|look for|locate|search)\b.*?\b(?:called|named)\s+[\"']?(.+?)[\"']?"
-                      r"(?:\s+(?:on|in|from|inside|under)\b.*)?$", re.I)
-_LOC_RX = re.compile(r"\b(desktop|documents|downloads|pictures|music|videos|home)\b", re.I)
+                      r"(?:\s+(?:on|in|from|inside|under)\b.*)?$", re.IGNORECASE)
+_LOC_RX = re.compile(r"\b(desktop|documents|downloads|pictures|music|videos|home)\b", re.IGNORECASE)
 
 
 def find_path_in(text):
@@ -1951,12 +1964,12 @@ def find_path_in(text):
 
 
 _SEARCH_RX = re.compile(r"\b(?:search(?:\s+the)?\s+(?:web|internet|online)|google|look\s*up|news|latest|"
-                        r"current\s+events?|what'?s\s+new|breaking|today'?s?\s+news|update\s+on)\b", re.I)
+                        r"current\s+events?|what'?s\s+new|breaking|today'?s?\s+news|update\s+on)\b", re.IGNORECASE)
 _LOCAL_RX = re.compile(r"\b(file|folder|repo|repository|git|commit|branch|code|function|class|project|"
-                       r"script|error|traceback|bug|test)\b", re.I)
+                       r"script|error|traceback|bug|test)\b", re.IGNORECASE)
 _URL_RX = re.compile(r"https?://[^\s\"'<>)\]]+")
 _REF_RX = re.compile(r"\b(?:these|those|that|this|any\s+of\s+(?:these|those))\b[^.\n]{0,24}"
-                     r"\b(?:website|site|link|article|page|url|result)s?\b", re.I)
+                     r"\b(?:website|site|link|article|page|url|result)s?\b", re.IGNORECASE)
 
 
 def auto_actions(user_text):
@@ -2071,7 +2084,7 @@ def main():
                 clean = text
                 if not calls:
                     calls, clean = extract_tool_calls(text)
-                clean = re.sub(r"<tool_response>.*?(?:</tool_response>|$)", "", clean, flags=re.S).strip()
+                clean = re.sub(r"<tool_response>.*?(?:</tool_response>|$)", "", clean, flags=re.DOTALL).strip()
                 entry = {"role": "assistant", "content": clean}
                 if calls:
                     entry["tool_calls"] = [{"function": {"name": n, "arguments": a}} for n, a in calls]

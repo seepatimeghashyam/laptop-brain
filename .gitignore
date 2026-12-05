@@ -1,4 +1,4 @@
-# Runtime state and private data — never commit these
+# Runtime state and private data - never commit these
 memory.md
 jarvis_log.txt
 config.json
@@ -24,8 +24,10 @@ Thumbs.db
 
 # Downloaded models (large binaries - not committed)
 models/
+*.onnx
+*.bin
 
 # Test artifacts
-kokoro_test.wav
 *.wav
 .tts_tmp.wav
+kokoro_test.wav

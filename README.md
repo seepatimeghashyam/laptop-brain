@@ -89,14 +89,13 @@ throughput falls off a cliff.
 | `qwen2.5-coder:7b` | 8,192 | ~36.7 tok/s | 100% |
 | `qwen2.5-coder:7b` | **12,288** (default) | ~36.3 tok/s | 100% |
 | `qwen2.5-coder:7b` | 16,384 | ~28.6 tok/s | 87% |
-| `qwen3.5:4b` | **8,192** (safe default) | ~45 tok/s | 100% |
-| `qwen3.5:4b` | 32,768 | ~45.6 tok/s | 100% |
+| `qwen3.5:4b` | **32,768** (default) | ~45.6 tok/s | 100% |
 | `qwen3.5:4b` | 65,536 | ~45.7 tok/s | 100% |
 | `qwen3.5:4b` | 98,304 | ~39.6 tok/s | 86% |
 
 Only one model fits in VRAM at a time — run JARVIS *or* FRIDAY, not both.
-> If the laptop freezes while FRIDAY is running, lower context with `/ctx 8192` or
-> unload her with `/unload` until you're done with other work.
+> If the laptop freezes while FRIDAY is running, lower context with `/ctx 16384`
+> or unload her with `/unload` until you're done with other work.
 
 > **Thinking mode:** `qwen3.5:4b` reasons by default and will burn a small
 > `num_predict` budget before answering. FRIDAY passes `think=False` by
@@ -129,7 +128,7 @@ Useful commands:
 | `/test` | run the project's tests |
 | `/bestofn 3` | sample 3 replies, keep the best |
 | `/undo`, `/diff` | roll back / inspect edits |
-| `/ctx 8192` | override context size |
+| `/ctx 32768` | override context size |
 | `/speak on` | speak replies (needs `pyttsx3`) |
 | `!<cmd>` | run a shell command directly |
 

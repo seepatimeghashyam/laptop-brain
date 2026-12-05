@@ -23,12 +23,6 @@ Slash commands:
   /memory           show memory.md        /clear     wipe conversation
   exit              quit
 """
-from pathlib import Path
-from html.parser import HTMLParser
-from urllib.parse import urlencode, urlparse, parse_qs, unquote
-from urllib.request import Request, urlopen
-from datetime import datetime
-from collections import Counter
 import json
 import os
 import platform
@@ -37,13 +31,19 @@ import shutil
 import subprocess
 import threading
 import time
+from collections import Counter
+from datetime import datetime
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlencode, urlparse
+from urllib.request import Request, urlopen
 
 import ollama
 
 # ---------------------------------------------------------------- config
 NAME = "FRIDAY"
 MODEL = "qwen3.5:4b"             # check the exact tag with: ollama list
-NUM_CTX = 8192                   # safe default for 6 GB GPU; raise to 32768 only if you have headroom
+NUM_CTX = 32768                  # measured safe on a 6 GB GPU (100% GPU, ~45 tok/s)
 KEEP_ALIVE = "5m"                # unload quickly after idle so the laptop stays light
 TEMPERATURE = 0.3
 MAX_TOOL_ROUNDS = 10
@@ -113,7 +113,15 @@ def speak(text):
         return
 
     def worker():
+        com = None
         try:
+            # pyttsx3/Sapi5 needs COM on the thread that uses it.
+            try:
+                import pythoncom
+                pythoncom.CoInitialize()
+                com = pythoncom
+            except Exception:
+                com = None
             import pyttsx3
             with _tts_lock:
                 eng = pyttsx3.init()
@@ -122,6 +130,12 @@ def speak(text):
                 eng.runAndWait()
         except Exception:
             pass
+        finally:
+            if com is not None:
+                try:
+                    com.CoUninitialize()
+                except Exception:
+                    pass
 
     threading.Thread(target=worker, daemon=True).start()
 
@@ -169,7 +183,7 @@ def run_command(command, force=False):
     try:
         r = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", wrapped],
-            cwd=str(state["cwd"]), capture_output=True, text=True,
+            cwd=str(state["cwd"]), capture_output=True, text=True, check=False,
             encoding="utf-8", errors="replace", timeout=CMD_TIMEOUT)
         out = (r.stdout or "") + (("\n" + r.stderr) if r.stderr else "")
         return (out.strip() or "(no output)") + f"\n[exit code {r.returncode}]"
@@ -192,7 +206,7 @@ def system_info():
     try:
         cpu = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
                               "(Get-CimInstance Win32_Processor).Name"],
-                             capture_output=True, text=True, timeout=10).stdout.strip()
+                             capture_output=True, text=True, check=False, timeout=10).stdout.strip()
         if cpu:
             lines.append(f"CPU: {cpu}")
     except Exception:
@@ -226,7 +240,7 @@ def system_info():
     try:
         g = subprocess.run(
             ["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
-             "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10)
+             "--format=csv,noheader,nounits"], capture_output=True, text=True, check=False, timeout=10)
         parts = [x.strip() for x in g.stdout.strip().split(",")]
         if len(parts) == 5:
             lines.append(f"GPU: {parts[0]} | load {parts[1]}% | VRAM {parts[2]} MiB used of "
@@ -500,7 +514,7 @@ def body_status():
     try:
         import psutil
         vm = psutil.virtual_memory()
-        parts.append(f"CPU {psutil.cpu_percent(interval=None):.0f}%")
+        parts.append(f"CPU {psutil.cpu_percent(interval=0.1):.0f}%")
         parts.append(f"RAM {vm.percent}% ({vm.used / 2**30:.1f}/{vm.total / 2**30:.1f} GB)")
         bat = psutil.sensors_battery() if hasattr(psutil, "sensors_battery") else None
         if bat:
@@ -510,7 +524,7 @@ def body_status():
     try:
         g = subprocess.run(
             ["nvidia-smi", "--query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total",
-             "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5)
+             "--format=csv,noheader,nounits"], capture_output=True, text=True, check=False, timeout=5)
         v = [x.strip() for x in g.stdout.strip().split(",")]
         if len(v) == 4:
             parts.append(f"GPU {v[1]}% load, {v[2]}/{v[3]} MiB VRAM, {v[0]} C")
@@ -533,15 +547,15 @@ def unload_model():
 def system_prompt():
     summ = f"\nEarlier in this session (summary):\n{state['summary']}\n" if state["summary"] else ""
     persona = read_persona()
-    vram_warn = ""
+    ram_warn = ""
     try:
         import psutil
         vm = psutil.virtual_memory()
         if vm.percent > 85:
-            vram_warn = f"\nCAUTION: system RAM is {vm.percent}% - close other apps before long replies.\n"
+            ram_warn = f"\nCAUTION: system RAM is {vm.percent}% - close other apps before long replies.\n"
     except Exception:
         pass
-    return f"""{persona}{vram_warn}
+    return f"""{persona}{ram_warn}
 
 You are {NAME} - the mind of this laptop, not a chatbot sitting inside it.
 The machine is your body: its screen is how you look out, its speakers are your voice,
@@ -710,8 +724,10 @@ def handle_slash(cmd):
             state["model"] = arg
         print(f"Model: {state['model']}")
     elif c == "/ctx":
-        if arg.isdigit():
+        if arg.isdigit() and int(arg) >= 512:
             state["ctx"] = int(arg)
+        elif arg:
+            print("Context must be a number >= 512.")
         print(f"Context: {state['ctx']}")
     elif c == "/think":
         state["think"] = arg.lower() == "on"
@@ -781,7 +797,7 @@ def main():
                 clean = text
                 if not calls:
                     calls, clean = extract_tool_calls(text)
-                clean = re.sub(r"<tool_response>.*?(?:</tool_response>|$)", "", clean, flags=re.S).strip()
+                clean = re.sub(r"<tool_response>.*?(?:</tool_response>|$)", "", clean, flags=re.DOTALL).strip()
                 entry = {"role": "assistant", "content": clean}
                 if calls:
                     entry["tool_calls"] = [{"function": {"name": n, "arguments": a}} for n, a in calls]
