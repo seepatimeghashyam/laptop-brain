@@ -14,6 +14,8 @@ import io
 import json
 import os
 import re
+import subprocess
+import sys
 import threading
 import wave
 import webbrowser
@@ -26,6 +28,7 @@ HOST = "127.0.0.1"
 PORT = 8765
 HERE = Path(__file__).resolve().parent
 HTML_FILE = HERE / "friday_ui.html"
+SIMPLE_HTML_FILE = HERE / "simple_chat.html"
 MODELS_DIR = HERE / "models" / "kokoro"
 KOKORO_MODEL = MODELS_DIR / "kokoro-v1.0.int8.onnx"
 KOKORO_VOICES = MODELS_DIR / "voices-v1.0.bin"
@@ -115,16 +118,19 @@ class TTS:
         text = (text or "").strip()
         if not text:
             return None
-        if self.engine is not None:
-            try:
-                buf = io.BytesIO()
-                self.engine.save_to_file(text, buf)
-                self.engine.runAndWait()
-                data = buf.getvalue()
-                if data:
-                    return data, "audio/mpeg"
-            except Exception as e:
-                print(f"[tts] pyttsx3 failed ({e})")
+        # pyttsx3/Sapi5 is not thread-safe: run it in a separate process.
+        try:
+            import subprocess
+            cmd = [sys.executable, str(HERE / "tts_speak.py"), text]
+            if self.voice:
+                cmd.append(self.voice)
+            cmd.append(str(int(175 * self.speed)))
+            p = subprocess.run(cmd, capture_output=True, timeout=30)
+            data = p.stdout
+            if data:
+                return data, "audio/mpeg"
+        except Exception as e:
+            print(f"[tts] subprocess failed ({e})")
         if self.kokoro is not None:
             try:
                 samples, sample_rate = self.kokoro.create(
@@ -198,11 +204,16 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path in ("/", "/index.html"):
+        if self.path in ("/", "/index.html", "/orb"):
             try:
                 self._send(200, HTML_FILE.read_text(encoding="utf-8"), "text/html; charset=utf-8")
             except Exception as e:
                 self._send(500, f"Missing friday_ui.html: {e}", "text/plain; charset=utf-8")
+        elif self.path == "/chat":
+            try:
+                self._send(200, SIMPLE_HTML_FILE.read_text(encoding="utf-8"), "text/html; charset=utf-8")
+            except Exception as e:
+                self._send(500, f"Missing simple_chat.html: {e}", "text/plain; charset=utf-8")
         elif self.path == "/api/state":
             self._send(200, json.dumps({
                 "name": F.NAME, "model": F.state["model"], "ctx": F.state["ctx"],

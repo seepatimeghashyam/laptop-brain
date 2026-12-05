@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FRIDAY — Chat</title>
+<style>
+:root{
+  --bg1:#04060e; --bg2:#0a0f22; --fg:#e8eefc; --dim:#8b97b8;
+  --accent:#6ea8ff; --line:rgba(140,170,255,.16); --glass:rgba(14,20,38,.62);
+}
+*{box-sizing:border-box}
+html,body{height:100%; margin:0}
+body{
+  font-family:"Segoe UI",system-ui,-apple-system,sans-serif; color:var(--fg);
+  background:linear-gradient(160deg, var(--bg1), var(--bg2));
+  overflow:hidden; display:flex; flex-direction:column;
+}
+body[data-state="listening"]{--accent:#22e3ff}
+body[data-state="thinking"]{--accent:#ffb86b}
+body[data-state="speaking"]{--accent:#c06bff}
+
+header{position:sticky; top:0; z-index:4; padding:16px 20px;
+  border-bottom:1px solid var(--line); backdrop-filter:blur(8px);
+  background:rgba(6,10,22,.7);}
+header h1{margin:0; font-size:17px; letter-spacing:.2em; font-weight:600}
+header .sub{margin-top:3px; font-size:11px; color:var(--dim); letter-spacing:.04em}
+
+#log{flex:1; overflow-y:auto; padding:20px; display:flex; flex-direction:column; gap:10px}
+#log::-webkit-scrollbar{width:8px}
+#log::-webkit-scrollbar-thumb{background:rgba(140,170,255,.18); border-radius:8px}
+.msg{display:flex; gap:10px}
+.msg.user{justify-content:flex-end}
+.msg.bot{justify-content:flex-start}
+.bubble{max-width:82%; padding:10px 14px; border-radius:14px; font-size:14.5px;
+  line-height:1.45; white-space:pre-wrap; word-wrap:break-word}
+.msg.bot .bubble{background:rgba(110,168,255,.10); border:1px solid rgba(110,168,255,.18);
+  border-bottom-right-radius:5px}
+.msg.user .bubble{background:linear-gradient(135deg,#2a4bd6,#6b3fd6);
+  border-bottom-left-radius:5px}
+.bubble.typing{color:var(--dim); letter-spacing:.2em}
+.trace{margin-top:6px; font-size:11px; color:var(--dim);
+  font-family:ui-monospace,Consolas,monospace; opacity:.8; max-width:90%}
+
+#composer{display:flex; gap:8px; padding:16px 20px;
+  border-top:1px solid var(--line); background:rgba(6,10,22,.35)}
+#inp{flex:1; background:transparent; border:none; outline:none; color:var(--fg);
+  font-size:15px; padding:10px 6px}
+#inp::placeholder{color:#66739a}
+button{width:42px; height:42px; border-radius:12px; cursor:pointer;
+  background:rgba(110,168,255,.10); border:1px solid var(--line);
+  color:var(--fg); font-size:17px; transition:transform .12s, background .2s}
+button:hover{background:rgba(110,168,255,.18)}
+button:active{transform:scale(.94)}
+button.on{background:rgba(34,227,255,.18); border-color:rgba(34,227,255,.5); color:#9ff3ff}
+#send{background:linear-gradient(135deg,#2a4bd6,#6b3fd6); border-color:transparent}
+#voiceSel{width:auto; padding:0 10px; font-size:13px; text-transform:none; letter-spacing:normal;
+  background:rgba(110,168,255,.10); border:1px solid var(--line); color:var(--fg)}
+#voiceSel option{background:var(--bg1)}
+.hint{padding:8px 20px; font-size:10.5px; color:#5b6788; letter-spacing:.03em;
+  border-top:1px solid var(--line)}
+.audio{width:0; height:0; opacity:0; position:absolute}
+</style>
+</head>
+<body data-state="idle">
+
+<header>
+  <div style="display:flex; align-items:center; gap:10px">
+    <div style="width:8px; height:8px; border-radius:50%; background:var(--accent); box-shadow:0 0 10px var(--accent)"></div>
+    <div>
+      <h1>FRIDAY</h1>
+      <div class="sub">the mind of this laptop · chat only</div>
+    </div>
+  </div>
+  <div style="margin-top:8px; font-size:11px; color:var(--dim)" id="bodyChip">connecting…</div>
+</header>
+
+<div id="log"></div>
+
+<div id="composer">
+  <button id="mic" title="push to talk">🎙</button>
+  <input id="inp" autocomplete="off" placeholder="Say something, or type…" />
+  <button id="send" title="send">➤</button>
+  <select id="voiceSel" title="voice"></select>
+  <button id="mute" class="on" title="voice on/off">🔊</button>
+  <button id="reset" title="clear conversation">⟳</button>
+</div>
+<div class="hint">Enter to send · 🎙 to talk · replies spoken offline</div>
+<audio id="tts" preload="none" class="audio"></audio>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let uiState = 'idle', speaking = false, busy = false;
+const ttsEl = $('tts');
+let voiceOn = true, currentVoice = '';
+
+function loadVoices() {
+  fetch('/api/state').then(r => r.json()).then(d => {
+    const sel = $('voiceSel');
+    sel.innerHTML = '';
+    (d.voices || []).forEach(v => {
+      const o = document.createElement('option');
+      o.value = v.id; o.textContent = v.label;
+      if (v.id === currentVoice || (d.current_voice && v.id === d.current_voice)) o.selected = true;
+      sel.appendChild(o);
+    });
+    if (d.current_voice) currentVoice = d.current_voice;
+    $('bodyChip').textContent = d.body || '';
+    $('bodyChip').title = d.model + ' · ctx ' + d.ctx;
+  }).catch(() => {});
+}
+loadVoices();
+setInterval(loadVoices, 20000);
+
+function speak(text) {
+  if (!voiceOn || !text) return;
+  const clean = text.replace(/\s+/g, ' ').slice(0, 900);
+  if (!clean) return;
+  ttsEl.pause(); ttsEl.src = '';
+  fetch('/api/speak', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ text: clean, voice: currentVoice })
+  }).then(r => {
+    if (!r.ok || r.status === 204) return;
+    return r.blob();
+  }).then(blob => {
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    ttsEl.src = url;
+    const p = ttsEl.play();
+    if (p && p.catch) p.catch(() => {});
+  }).catch(() => {});
+}
+
+function addMsg(role, text, typing) {
+  const wrap = document.createElement('div');
+  wrap.className = 'msg ' + role;
+  const b = document.createElement('div');
+  b.className = 'bubble' + (typing ? ' typing' : '');
+  b.textContent = text;
+  wrap.appendChild(b);
+  $('log').appendChild(wrap);
+  $('log').scrollTop = $('log').scrollHeight;
+  return { wrap, b };
+}
+function flash(msg) { addMsg('bot', msg); }
+async function send(text) {
+  text = (text || $('inp').value || '').trim();
+  if (!text || busy) return;
+  $('inp').value = '';
+  addMsg('user', text);
+  busy = true; $('send').disabled = true;
+  const { wrap, b } = addMsg('bot', '…', true);
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ text })
+    });
+    const d = await res.json();
+    b.classList.remove('typing');
+    b.textContent = d.reply || '(no answer)';
+    if (d.trace && d.trace.length) {
+      const tr = document.createElement('div');
+      tr.className = 'trace';
+      tr.textContent = d.trace.map(x => x.tool + ': ' + x.result).join('   ·   ');
+      wrap.appendChild(tr);
+    }
+    $('bodyChip').textContent = d.body || '';
+    speak(d.reply || '');
+  } catch (e) {
+    b.classList.remove('typing');
+    b.textContent = 'My brain slipped: ' + e;
+  } finally {
+    busy = false; $('send').disabled = false;
+  }
+}
+
+$('send').onclick = () => send();
+$('inp').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
+$('mic').onclick = async () => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { flash('Voice input needs Chrome or Edge.'); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = audioCtx.createMediaStreamSource(stream);
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 512;
+    const timeData = new Uint8Array(analyser.fftSize);
+    src.connect(analyser);
+    const recog = new SR();
+    recog.lang = 'en-US'; recog.interimResults = true; recog.continuous = false;
+    recog.onstart = () => { document.body.dataset.state = 'listening'; };
+    recog.onresult = (e) => {
+      let txt = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) txt += e.results[i][0].transcript;
+      $('inp').value = txt.trim();
+      if (e.results[e.results.length - 1].isFinal) send(txt.trim());
+    };
+    recog.onerror = (e) => { flash('mic: ' + e.error); document.body.dataset.state = 'idle'; };
+    recog.onend = () => { document.body.dataset.state = 'idle'; try { stream.getTracks().forEach(t => t.stop()); audioCtx.close(); } catch (e) {} };
+    recog.start();
+  } catch (e) { flash('mic: ' + e.message); document.body.dataset.state = 'idle'; }
+};
+$('mute').onclick = () => {
+  voiceOn = !voiceOn;
+  $('mute').classList.toggle('on', voiceOn);
+  $('mute').textContent = voiceOn ? '🔊' : '🔇';
+  if (!voiceOn) { try { ttsEl.pause(); } catch (e) {} }
+};
+$('reset').onclick = async () => {
+  await fetch('/api/reset', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}' });
+  $('log').innerHTML = '';
+  flash('Cleared.');
+};
+addMsg('bot', "I'm awake. What do you need?");
+</script>
+</body>
+</html>

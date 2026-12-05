@@ -28,3 +28,4 @@ models/
 # Test artifacts
 kokoro_test.wav
 *.wav
+.tts_tmp.wav
