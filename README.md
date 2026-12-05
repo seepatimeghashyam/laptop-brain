@@ -89,11 +89,14 @@ throughput falls off a cliff.
 | `qwen2.5-coder:7b` | 8,192 | ~36.7 tok/s | 100% |
 | `qwen2.5-coder:7b` | **12,288** (default) | ~36.3 tok/s | 100% |
 | `qwen2.5-coder:7b` | 16,384 | ~28.6 tok/s | 87% |
-| `qwen3.5:4b` | **32,768** (default) | ~45.6 tok/s | 100% |
+| `qwen3.5:4b` | **8,192** (safe default) | ~45 tok/s | 100% |
+| `qwen3.5:4b` | 32,768 | ~45.6 tok/s | 100% |
 | `qwen3.5:4b` | 65,536 | ~45.7 tok/s | 100% |
 | `qwen3.5:4b` | 98,304 | ~39.6 tok/s | 86% |
 
 Only one model fits in VRAM at a time — run JARVIS *or* FRIDAY, not both.
+> If the laptop freezes while FRIDAY is running, lower context with `/ctx 8192` or
+> unload her with `/unload` until you're done with other work.
 
 > **Thinking mode:** `qwen3.5:4b` reasons by default and will burn a small
 > `num_predict` budget before answering. FRIDAY passes `think=False` by
@@ -167,11 +170,22 @@ about the machine.
 
 **The personality** lives in [`persona.md`](persona.md), which is loaded into
 the system prompt. Edit it to change who she is. The shipped character is a
-sassy equal: blunt, opinionated, dry, not a servant. `{{USER}}` is replaced with
-your name at runtime.
+best-friend peer: warm, honest, quick, and roasting only when earned.
+`{{USER}}` is replaced with your name at runtime.
+
+Switch presets with `/vibe` in the terminal:
+
+| Vibe | Tone |
+|---|---|
+| `peer` (default) | Best friend — casual, warm, honest, light teasing |
+| `warm` | Kind and encouraging, almost never roasts |
+| `copilot` | Composed, terse, precise colleague |
+| `dry` | Deadpan British wit, understated |
+| `mentor` | Patient teacher, analogies, no roasting |
 
 Terminal commands: `/body` (live sensors), `/persona` (show the character file),
-`/think on|off`, `/model`, `/ctx`, `/memory`.
+`/vibe <name>` (switch personality), `/think on|off`, `/model`, `/ctx`,
+`/memory`, `/unload` (free VRAM while you work).
 
 ---
 

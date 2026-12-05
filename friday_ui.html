@@ -70,6 +70,9 @@ button:active{transform:scale(.94)}
 button.on{background:rgba(34,227,255,.18); border-color:rgba(34,227,255,.5); color:#9ff3ff}
 button:disabled{opacity:.4; cursor:default}
 #send{background:linear-gradient(135deg,#2a4bd6,#6b3fd6); border-color:transparent}
+#voiceSel{width:auto; padding:0 10px; font-size:13px; text-transform:none; letter-spacing:normal;
+  background:rgba(110,168,255,.10); border:1px solid var(--line); color:var(--fg)}
+#voiceSel option{background:var(--bg1)}
 .hint{position:fixed; left:50%; transform:translateX(-50%); bottom:5px; font-size:10.5px;
   color:#5b6788; z-index:7; letter-spacing:.03em}
 @media (max-width:560px){ .brand h1{font-size:15px} .chip{display:none} #status{bottom:238px} }
@@ -93,11 +96,13 @@ button:disabled{opacity:.4; cursor:default}
     <button id="mic" title="push to talk">🎙</button>
     <input id="inp" autocomplete="off" placeholder="Say something, or type…" />
     <button id="send" title="send">➤</button>
+    <select id="voiceSel" title="voice"></select>
     <button id="mute" class="on" title="voice on/off">🔊</button>
     <button id="reset" title="clear conversation">⟳</button>
   </div>
 </div>
-<div class="hint">Enter to send · 🎙 to talk · replies spoken with offline OS voices</div>
+<audio id="tts" preload="none" style="display:none"></audio>
+<div class="hint">Enter to send · 🎙 to talk · replies spoken offline</div>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -220,26 +225,46 @@ function setState(s) {
   statusEl.textContent = s;
 }
 
-/* ---------- voice out ---------- */
-const synth = window.speechSynthesis;
-let voiceOn = true, voice = null;
-function loadVoice() {
-  if (!synth) return;
-  const vs = synth.getVoices().filter(v => /^en/i.test(v.lang));
-  voice = vs.find(v => /zira|aria|jenny|female|samantha|google uk english female/i.test(v.name)) || vs[0] || null;
+/* ---------- voice out (offline neural TTS via /api/speak) ---------- */
+const ttsEl = $('tts');
+let voiceOn = true, currentVoice = 'af_bella';
+
+function loadVoices() {
+  fetch('/api/state').then(r => r.json()).then(d => {
+    const sel = $('voiceSel');
+    sel.innerHTML = '';
+    (d.voices || []).forEach(v => {
+      const o = document.createElement('option');
+      o.value = v.id; o.textContent = v.label;
+      if (v.id === currentVoice || (d.current_voice && v.id === d.current_voice)) o.selected = true;
+      sel.appendChild(o);
+    });
+    if (d.current_voice) currentVoice = d.current_voice;
+  }).catch(() => {});
 }
-if (synth) { loadVoice(); synth.onvoiceschanged = loadVoice; }
+loadVoices();
 
 function speak(text) {
-  if (!voiceOn || !synth || !text) return;
-  synth.cancel();
-  const u = new SpeechSynthesisUtterance(text.replace(/\s+/g, ' ').slice(0, 900));
-  u.rate = 1.04; u.pitch = 1.06;
-  if (voice) u.voice = voice;
-  u.onstart = () => { speaking = true; setState('speaking'); };
-  u.onend = () => { speaking = false; if (!busy) setState('idle'); };
-  u.onerror = () => { speaking = false; if (!busy) setState('idle'); };
-  synth.speak(u);
+  if (!voiceOn || !text) return;
+  const clean = text.replace(/\s+/g, ' ').slice(0, 900);
+  if (!clean) return;
+  ttsEl.pause(); ttsEl.src = '';
+  fetch('/api/speak', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ text: clean, voice: currentVoice })
+  }).then(r => {
+    if (!r.ok || r.status === 204) { if (!busy) setState('idle'); return; }
+    return r.blob();
+  }).then(blob => {
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    ttsEl.src = url;
+    const p = ttsEl.play();
+    if (p && p.catch) p.catch(() => {});
+    ttsEl.onended = () => { speaking = false; if (!busy) setState('idle'); URL.revokeObjectURL(url); };
+    ttsEl.onerror = () => { speaking = false; if (!busy) setState('idle'); };
+    speaking = true; setState('speaking');
+  }).catch(() => { speaking = false; if (!busy) setState('idle'); });
 }
 
 /* ---------- voice in ---------- */

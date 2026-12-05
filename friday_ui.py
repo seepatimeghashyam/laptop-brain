@@ -6,14 +6,16 @@ Then open  http://127.0.0.1:8765  (it opens automatically).
 
 What it is:
   * a reactive sphere that breathes when idle, swells with your voice, pulses when she talks
-  * push-to-talk mic (browser speech recognition) + spoken replies (offline OS voices)
+  * push-to-talk mic (browser speech recognition) + spoken replies (offline neural voices)
   * full FRIDAY agent loop behind it: files, PowerShell, web, memory, her real body sensors
   * binds to 127.0.0.1 only; nothing leaves the machine except a web search she chooses to run
 """
+import io
 import json
 import os
 import re
 import threading
+import wave
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,9 +26,122 @@ HOST = "127.0.0.1"
 PORT = 8765
 HERE = Path(__file__).resolve().parent
 HTML_FILE = HERE / "friday_ui.html"
+MODELS_DIR = HERE / "models" / "kokoro"
+KOKORO_MODEL = MODELS_DIR / "kokoro-v1.0.int8.onnx"
+KOKORO_VOICES = MODELS_DIR / "voices-v1.0.bin"
 
 _lock = threading.Lock()
 STATE = {"messages": []}
+
+# ---------------------------------------------------------------- TTS backend
+class TTS:
+    """Speak FRIDAY's replies. Kokoro (local neural) first, pyttsx3 fallback."""
+
+    def __init__(self):
+        self.engine = None
+        self.kokoro = None
+        self.voice = os.environ.get("FRIDAY_VOICE", "")
+        self.speed = float(os.environ.get("FRIDAY_TTS_SPEED", "1.0"))
+        self._pytts_voices = []
+        # pyttsx3 first: instant, offline, natural Windows voices
+        self._init_pyttsx3()
+        # kokoro as optional higher-quality fallback (CPU, slower - only if pyttsx3 missing)
+        if self.engine is None and KOKORO_MODEL.exists() and KOKORO_VOICES.exists():
+            self._init_kokoro()
+
+    # ---- pyttsx3 (windows native, offline, instant) ----
+    def _init_pyttsx3(self):
+        try:
+            import pyttsx3
+            self.engine = pyttsx3.init()
+            vs = self._safe_voices()
+            pick = None
+            for v in vs:
+                n = (v.get("label", "") or "").lower()
+                if any(k in n for k in ("zira", "aria", "jenny", "female", "samantha", "neerja")):
+                    pick = v["id"]
+                    break
+            if pick:
+                self.engine.setProperty("voice", pick)
+            self.engine.setProperty("rate", int(175 * self.speed))
+            print(f"[tts] pyttsx3 active: {self.voice or (vs[0]['label'] if vs else 'default')}")
+        except Exception as e:
+            print(f"[tts] pyttsx3 unavailable ({e})")
+            self.engine = None
+
+    def _safe_voices(self):
+        """Sapi5 voices() can throw COMError on some Windows configs; never let it crash the UI."""
+        if self.engine is None:
+            return []
+        try:
+            vs = self.engine.getProperty("voices") or []
+            self._pytts_voices = [{"id": getattr(v, "id", ""), "label": getattr(v, "name", "") or getattr(v, "id", "")} for v in vs]
+        except Exception as e:
+            print(f"[tts] voices enumeration failed ({e})")
+            self._pytts_voices = []
+        return self._pytts_voices
+
+    # ---- kokoro (offline neural, CPU-only, slower) ----
+    def _init_kokoro(self):
+        try:
+            from kokoro_onnx import Kokoro
+            self.kokoro = Kokoro(str(KOKORO_MODEL), str(KOKORO_VOICES))
+            if not self.voice:
+                self.voice = "af_bella"
+            print(f"[tts] kokoro neural voice: {self.voice}")
+        except Exception as e:
+            print(f"[tts] kokoro unavailable ({e})")
+            self.kokoro = None
+
+    def available(self):
+        return self.engine is not None or self.kokoro is not None
+
+    def voices(self):
+        """Return voice options for the UI."""
+        if self.engine is not None:
+            return self._safe_voices()[:8]
+        if self.kokoro is not None:
+            return [
+                {"id": "af_bella", "label": "Bella — lively"},
+                {"id": "af_heart", "label": "Heart — warm"},
+                {"id": "af_sarah", "label": "Sarah — clear"},
+                {"id": "af_nicole", "label": "Nicole — soft"},
+                {"id": "bf_emma", "label": "Emma — British"},
+            ]
+        return []
+
+    def speak(self, text):
+        """Return (audio_bytes, mime) or None if no TTS."""
+        text = (text or "").strip()
+        if not text:
+            return None
+        if self.engine is not None:
+            try:
+                buf = io.BytesIO()
+                self.engine.save_to_file(text, buf)
+                self.engine.runAndWait()
+                data = buf.getvalue()
+                if data:
+                    return data, "audio/mpeg"
+            except Exception as e:
+                print(f"[tts] pyttsx3 failed ({e})")
+        if self.kokoro is not None:
+            try:
+                samples, sample_rate = self.kokoro.create(
+                    text, voice=self.voice, speed=self.speed, lang="en-us")
+                buf = io.BytesIO()
+                with wave.open(buf, "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(sample_rate)
+                    w.writeframes((samples * 32767).astype("<i2").tobytes())
+                return buf.getvalue(), "audio/wav"
+            except Exception as e:
+                print(f"[tts] kokoro failed ({e})")
+        return None
+
+
+TTS_ENGINE = TTS()
 
 
 def run_turn(user_text):
@@ -46,7 +161,6 @@ def run_turn(user_text):
         calls = [(tc.function.name, F.norm_args(tc.function.arguments)) for tc in (m.tool_calls or [])]
         if not calls:
             calls, text = F.extract_tool_calls(text)
-        text = re.sub(r"<tool_response>.*?(?:</tool_response>|$)", "", text, flags=re.S).strip()
         entry = {"role": "assistant", "content": text}
         if calls:
             entry["tool_calls"] = [{"function": {"name": n, "arguments": a}} for n, a in calls]
@@ -58,7 +172,7 @@ def run_turn(user_text):
             sig = (name, json.dumps(args, sort_keys=True, default=str))
             seen[sig] = seen.get(sig, 0) + 1
             if seen[sig] > 2:
-                result = "You already ran that twice. Stop looping and answer with what you have."
+                result = "You already ran that twice. Stop repeating it and answer with what you have."
             else:
                 result = F.call_tool(name, args)
             first = next((ln for ln in str(result).splitlines() if ln.strip()), "")
@@ -92,8 +206,20 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/state":
             self._send(200, json.dumps({
                 "name": F.NAME, "model": F.state["model"], "ctx": F.state["ctx"],
-                "body": F.body_status(),
+                "body": F.body_status(), "tts": TTS_ENGINE.available(),
+                "voices": TTS_ENGINE.voices(), "current_voice": TTS_ENGINE.voice,
             }))
+        elif self.path.startswith("/api/speak"):
+            # GET ?text=...  -> returns WAV audio
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            text = (qs.get("text", [""])[0] or "").strip()
+            out = TTS_ENGINE.speak(text)
+            if out is None:
+                self._send(204, "", "audio/wav")
+                return
+            audio, mime = out
+            self._send(200, audio, mime)
         else:
             self._send(404, "not found", "text/plain; charset=utf-8")
 
@@ -115,6 +241,17 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     reply, trace = f"My brain slipped: {e}", []
             self._send(200, json.dumps({"reply": reply, "trace": trace, "body": F.body_status()}))
+        elif self.path == "/api/speak":
+            text = (data.get("text") or "").strip()
+            voice = data.get("voice")
+            if voice:
+                TTS_ENGINE.voice = voice
+            out = TTS_ENGINE.speak(text)
+            if out is None:
+                self._send(204, "", "audio/wav")
+                return
+            audio, mime = out
+            self._send(200, audio, mime)
         elif self.path == "/api/reset":
             with _lock:
                 reset()
@@ -131,6 +268,10 @@ def main():
     url = f"http://{HOST}:{PORT}/"
     print(f"{F.NAME} orb UI: {url}")
     print(f"Model {F.state['model']} | ctx {F.state['ctx']} | 'Ctrl+C' to stop")
+    if TTS_ENGINE.available():
+        print(f"[tts] voice: {TTS_ENGINE.voice}")
+    else:
+        print("[tts] no engine - replies will be text only")
     if not os.environ.get("FRIDAY_NO_BROWSER"):
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

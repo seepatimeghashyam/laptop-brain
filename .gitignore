@@ -21,3 +21,10 @@ env/
 Thumbs.db
 .vscode/
 .idea/
+
+# Downloaded models (large binaries - not committed)
+models/
+
+# Test artifacts
+kokoro_test.wav
+*.wav
