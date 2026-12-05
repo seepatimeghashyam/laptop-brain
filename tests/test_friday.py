@@ -39,3 +39,30 @@ def test_compact_keeps_recent_turns(monkeypatch):
 
     assert len([m for m in out if m["role"] == "user"]) == F.MAX_TURNS_KEPT
     assert F.state["summary"] == "summary"
+
+
+def test_text_json_tool_call_is_extracted():
+    calls, clean = F.extract_tool_calls('{"name": "read_file", "arguments": {"path": "notes.txt"}}')
+
+    assert calls == [("read_file", {"path": "notes.txt"})]
+    assert clean == ""
+
+
+def test_pseudo_call_in_fence_is_extracted():
+    calls, clean = F.extract_tool_calls('```\nread_file "notes.txt"\n```')
+
+    assert calls == [("read_file", {"path": "notes.txt"})]
+    assert "read_file" not in clean
+
+
+def test_pseudo_call_with_parentheses_is_extracted():
+    calls, _ = F.extract_tool_calls('```\nrun_command("dir")\n```')
+
+    assert calls == [("run_command", {"command": "dir"})]
+
+
+def test_plain_prose_is_not_a_tool_call():
+    calls, clean = F.extract_tool_calls("read_file is one of my tools, and it works well.")
+
+    assert calls == []
+    assert clean.startswith("read_file is one")

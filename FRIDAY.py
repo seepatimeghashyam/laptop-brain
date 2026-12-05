@@ -23,10 +23,12 @@ Slash commands:
   /memory           show memory.md        /clear     wipe conversation
   exit              quit
 """
+import ast
 import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import threading
@@ -390,6 +392,13 @@ _REQUIRED = {
     "run_command": ["command"], "web_search": ["query"], "read_webpage": ["url"],
     "save_memory": ["note"],
 }
+_PARAM_ORDER = {t["function"]["name"]: list(t["function"]["parameters"]["properties"]) for t in TOOLS}
+_ALIASES = {"file_path": "path", "filename": "path", "file": "path", "filepath": "path",
+            "cmd": "command", "directory": "path", "dir": "path", "q": "query"}
+_NAME_RX = "|".join(sorted(DISPATCH, key=len, reverse=True))
+_PSEUDO_LINE = re.compile(rf"^\s*(?:[$>]\s*|PS[^>\n]*>\s*)?`?({_NAME_RX})\b(.*)$")
+_FENCE = re.compile(r"`{3}[a-zA-Z]*[ \t]*\n?(.*?)(?:`{3}|$)", re.DOTALL)
+_INLINE = re.compile(rf"`({_NAME_RX})\b([^`\n]*)`")
 _PLACEHOLDER_RX = re.compile(
     r"^\s*(?:<[^>]*>|\.{2,}|…|your[ _].*|function_name.*|class_name.*|symbol_name.*|"
     r"path[/\\]?to[/\\]?file.*|.*_here|todo|tbd|n/?a|none|null)\s*$", re.IGNORECASE)
@@ -426,6 +435,86 @@ def call_tool(name, args):
 
 
 # ---------------------------------------------------------------- text-JSON tool call fallback
+def _parse_arg_string(name, rest):
+    """Turn  read_file "x"  /  read_file(path="a.py")  /  outline a.py  into an args dict."""
+    rest = rest.strip().rstrip("`").strip()
+    order = _PARAM_ORDER.get(name, [])
+    args = {}
+    if rest.startswith("("):
+        try:
+            node = ast.parse("f" + rest, mode="eval").body
+            if isinstance(node, ast.Call):
+                for i, a in enumerate(node.args):
+                    if i < len(order):
+                        args[order[i]] = ast.literal_eval(a)
+                for kw in node.keywords:
+                    if kw.arg:
+                        args[kw.arg] = ast.literal_eval(kw.value)
+                return args
+        except Exception:
+            pass
+        rest = rest.strip("()")
+    try:
+        toks = shlex.split(rest, posix=False)
+    except ValueError:
+        toks = rest.split()
+    pos, i = [], 0
+    while i < len(toks):
+        t = toks[i]
+        m = re.match(r"^-{1,2}([A-Za-z_]\w*)(?:[=:](.*))?$", t)
+        if m:
+            key = m.group(1).lower()
+            if m.group(2) is not None:
+                val = m.group(2)
+            elif i + 1 < len(toks) and not re.match(r"^-{1,2}[A-Za-z_]", toks[i + 1]):
+                i += 1
+                val = toks[i]
+            else:
+                val = "true"
+            args[_ALIASES.get(key, key)] = val.strip("\"'")
+        else:
+            m2 = re.match(r"^(\w+)=(.*)$", t)
+            if m2 and m2.group(1) in order:
+                args[m2.group(1)] = m2.group(2).strip("\"'")
+            else:
+                pos.append(t.strip("\"'"))
+        i += 1
+    for k, v in zip([o for o in order if o not in args], pos):
+        args[k] = v
+    return args
+
+
+def parse_pseudo_calls(text):
+    """Find calls written as code lines, e.g.  run_command("dir")  or  `read_file "notes.txt"`."""
+    calls, spans = [], []
+
+    def add(name, rest):
+        if re.match(r"\s*[=.,:\[]", rest):  # assignment / attribute access, not a call
+            return False
+        args = _parse_arg_string(name, rest)
+        if all(k in args for k in _REQUIRED.get(name, [])):
+            calls.append((name, args))
+            return True
+        return False
+
+    for m in _FENCE.finditer(text):
+        hit = False
+        for line in m.group(1).splitlines():
+            lm = _PSEUDO_LINE.match(line)
+            if lm and add(lm.group(1), lm.group(2)):
+                hit = True
+        if hit:
+            spans.append(m.span())
+    if not calls:
+        for m in _INLINE.finditer(text):
+            if add(m.group(1), m.group(2)):
+                spans.append(m.span())
+    clean = text
+    for s_, e_ in reversed(spans):
+        clean = clean[:s_] + clean[e_:]
+    return calls, clean.strip()
+
+
 def extract_tool_calls(text):
     """Find tool calls the model wrote as plain-text JSON. Returns (calls, cleaned_text)."""
     dec = json.JSONDecoder()
@@ -445,7 +534,7 @@ def extract_tool_calls(text):
             spans.append((i, end))
         i = end
     if not calls:
-        return [], text
+        return parse_pseudo_calls(text)
     clean = text
     for s, e in reversed(spans):
         clean = clean[:s] + clean[e:]
