@@ -125,17 +125,26 @@ Useful commands:
 | `/map` | one-screen project map |
 | `/plan` | current task plan |
 | `/lessons` | mistakes it recorded and learned from |
-| `/test` | run the project's tests |
+| `/index [all]` | digest code files (source first; `all` ignores the 40-file cap) |
+| `/test [on\|off]` | run tests now, or toggle automatic tests after edits |
+| `/study <path>` | teach from a notes folder/file, one concept per turn |
+| `/study next`, `/study off` | advance / end a study session |
 | `/bestofn 3` | sample 3 replies, keep the best |
 | `/undo`, `/diff` | roll back / inspect edits |
+| `/autocommit on\|off` | checkpoint edited files (off by default; refuses dirty files) |
+| `/debug on\|off` | show tracebacks instead of a generic error |
 | `/ctx 32768` | override context size |
 | `/speak on` | speak replies (needs `pyttsx3`) |
 | `!<cmd>` | run a shell command directly |
 
 Key tools it can call: `read_file`, `read_symbol`, `search_code`, `edit_file`,
 `replace_symbol`, `edit_symbol`, `ask_file`, `run_command`, `run_tests`,
-`web_search`, `read_webpage`, `note`. Edits are checkpointed in git, and
-`AUTO_COMMIT` can be turned off in the config block.
+`web_search`, `read_webpage`, `note`.
+
+Edits preserve the file's original newline style and encoding, binary files are
+rejected with a clear message, and every write is snapshotted for `/undo`.
+Auto-commit is **off** by default: `/autocommit on` only commits files this turn
+edited and refuses any file that already had uncommitted changes.
 
 ---
 
@@ -156,12 +165,14 @@ python FRIDAY.py
 while thinking, and pulses while speaking. Push-to-talk with the mic button
 (Chrome/Edge), or just type. Replies are spoken with offline OS voices.
 
-**The body.** Her prompt includes a live line like:
+**The body.** Her prompt ends with a live line like:
 
 ```
-MY BODY RIGHT NOW: CPU 12%; RAM 48% (7.5/15.6 GB); battery 80% (charging);
+[BODY NOW] CPU 12%; RAM 48% (7.5/15.6 GB); battery 80% (charging);
 GPU 9% load, 238/6141 MiB VRAM, 55 C
 ```
+
+It sits at the **end** of the prompt so the stable prefix stays cacheable.
 
 She is told to answer "how do you feel?" from those sensors and never invent a
 reading — which is what makes her feel like the machine rather than a chatbot
@@ -185,6 +196,45 @@ Switch presets with `/vibe` in the terminal:
 Terminal commands: `/body` (live sensors), `/persona` (show the character file),
 `/vibe <name>` (switch personality), `/think on|off`, `/model`, `/ctx`,
 `/memory`, `/unload` (free VRAM while you work).
+
+---
+
+## Safety
+
+This is a full-access personal agent, not a sandbox, but the sharp edges are guarded:
+
+- **UI token + origin check.** `friday_ui.py` generates a random token per launch
+  and injects it into the served page. Every `/api/*` call must send it, POSTs
+  must be same-origin JSON, and non-loopback `Host` headers are rejected. A page
+  you visit cannot silently drive the agent.
+- **Untrusted content is tainted.** Web results are wrapped in explicit
+  delimiters and, once a web page or an outside file enters a turn,
+  `run_command` and the edit tools require a confirmation until the next user
+  message. Project files stay trusted so normal read → edit loops are not
+  interrupted.
+- **No surprise commits.** Auto-commit is off by default and refuses files that
+  were already dirty before the turn.
+- **No line-ending or encoding damage.** Edits write back the file's original
+  LF/CRLF and UTF-8/CP1252 encoding; binary files are rejected instead of being
+  decoded into garbage.
+- **Interruptible.** Ctrl+C mid-turn rolls the conversation back to a valid
+  history; `/debug on` shows the real traceback.
+- **Elevated shell warning.** Starting JARVIS as Administrator prints a warning,
+  because project work does not need admin rights.
+
+---
+
+## Tests
+
+```bash
+pip install -r requirements.txt
+python -m pytest -q tests
+```
+
+The suite covers line-ending/encoding round trips, binary detection, taint
+gating, UI token/origin checks, auto-commit refusal, history budgeting, path
+parsing with spaces, study chunking, and FRIDAY's placeholder guard/compaction.
+CI runs it on Windows and Linux (see `.github/workflows/ci.yml`).
 
 ---
 
