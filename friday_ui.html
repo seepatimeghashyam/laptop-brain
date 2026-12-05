@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FRIDAY</title>
+<style>
+:root{
+  --bg1:#04060e; --bg2:#0a0f22; --fg:#e8eefc; --dim:#8b97b8;
+  --accent:#6ea8ff; --line:rgba(140,170,255,.16); --glass:rgba(14,20,38,.62);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0; font-family:"Segoe UI",system-ui,-apple-system,sans-serif; color:var(--fg);
+  background:
+    radial-gradient(1200px 700px at 50% -10%, #16204a 0%, transparent 60%),
+    radial-gradient(900px 600px at 85% 110%, #241a4a 0%, transparent 55%),
+    linear-gradient(160deg, var(--bg1), var(--bg2));
+  overflow:hidden; display:flex; flex-direction:column;
+}
+body[data-state="listening"]{--accent:#22e3ff}
+body[data-state="thinking"]{--accent:#ffb86b}
+body[data-state="speaking"]{--accent:#c06bff}
+
+header{position:fixed; inset:0 0 auto 0; display:flex; align-items:flex-start; justify-content:space-between;
+  padding:18px 22px; z-index:5; pointer-events:none}
+.brand{pointer-events:auto}
+.brand h1{margin:0; font-size:18px; letter-spacing:.32em; font-weight:600}
+.brand .sub{margin-top:4px; font-size:12px; color:var(--dim); letter-spacing:.04em}
+.chip{pointer-events:auto; font-size:12px; color:var(--dim); background:var(--glass);
+  border:1px solid var(--line); border-radius:999px; padding:8px 12px; backdrop-filter:blur(8px);
+  max-width:46vw; text-align:right; line-height:1.35}
+
+#stage{position:fixed; inset:0; display:flex; align-items:center; justify-content:center; z-index:1}
+#orb{display:block; filter:saturate(1.1)}
+#status{position:fixed; left:0; right:0; bottom:242px; text-align:center; font-size:11px;
+  letter-spacing:.30em; text-transform:uppercase; color:var(--accent); opacity:.85; transition:color .3s; z-index:4}
+
+#panel{position:fixed; left:50%; transform:translateX(-50%); bottom:18px; width:min(760px,94vw);
+  height:210px; min-height:150px; max-height:52vh; display:flex; flex-direction:column;
+  background:var(--glass); border:1px solid var(--line); border-radius:20px;
+  box-shadow:0 20px 60px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.05);
+  backdrop-filter:blur(16px); z-index:6; overflow:hidden}
+#log{flex:1; overflow-y:auto; padding:16px 18px 6px; display:flex; flex-direction:column;
+  gap:10px; scrollbar-width:thin}
+#log::-webkit-scrollbar{width:8px}
+#log::-webkit-scrollbar-thumb{background:rgba(140,170,255,.18); border-radius:8px}
+.msg{display:flex}
+.msg.user{justify-content:flex-end}
+.bubble{max-width:82%; padding:10px 14px; border-radius:14px; font-size:14.5px; line-height:1.45;
+  white-space:pre-wrap; word-wrap:break-word}
+.msg.bot .bubble{background:rgba(110,168,255,.10); border:1px solid rgba(110,168,255,.18);
+  border-bottom-left-radius:5px}
+.msg.user .bubble{background:linear-gradient(135deg,#2a4bd6,#6b3fd6); border-bottom-right-radius:5px}
+.bubble.typing{color:var(--dim); letter-spacing:.2em}
+.trace{margin-top:6px; font-size:11px; color:var(--dim);
+  font-family:ui-monospace,Consolas,monospace; opacity:.8; max-width:92%}
+
+#composer{display:flex; align-items:center; gap:10px; padding:12px 14px;
+  border-top:1px solid var(--line); background:rgba(6,10,22,.35)}
+#inp{flex:1; background:transparent; border:none; outline:none; color:var(--fg);
+  font-size:15px; padding:10px 6px}
+#inp::placeholder{color:#66739a}
+button{display:grid; place-items:center; width:42px; height:42px; border-radius:12px;
+  cursor:pointer; background:rgba(110,168,255,.10); border:1px solid var(--line);
+  color:var(--fg); font-size:17px; transition:transform .12s, background .2s, border-color .2s}
+button:hover{background:rgba(110,168,255,.18)}
+button:active{transform:scale(.94)}
+button.on{background:rgba(34,227,255,.18); border-color:rgba(34,227,255,.5); color:#9ff3ff}
+button:disabled{opacity:.4; cursor:default}
+#send{background:linear-gradient(135deg,#2a4bd6,#6b3fd6); border-color:transparent}
+.hint{position:fixed; left:50%; transform:translateX(-50%); bottom:5px; font-size:10.5px;
+  color:#5b6788; z-index:7; letter-spacing:.03em}
+@media (max-width:560px){ .brand h1{font-size:15px} .chip{display:none} #status{bottom:238px} }
+</style>
+</head>
+<body data-state="idle">
+<header>
+  <div class="brand">
+    <h1>FRIDAY</h1>
+    <div class="sub">the mind of this laptop</div>
+  </div>
+  <div class="chip" id="bodyChip">connecting…</div>
+</header>
+
+<div id="stage"><canvas id="orb"></canvas></div>
+<div id="status">idle</div>
+
+<div id="panel">
+  <div id="log"></div>
+  <div id="composer">
+    <button id="mic" title="push to talk">🎙</button>
+    <input id="inp" autocomplete="off" placeholder="Say something, or type…" />
+    <button id="send" title="send">➤</button>
+    <button id="mute" class="on" title="voice on/off">🔊</button>
+    <button id="reset" title="clear conversation">⟳</button>
+  </div>
+</div>
+<div class="hint">Enter to send · 🎙 to talk · replies spoken with offline OS voices</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const canvas = $('orb'), ctx = canvas.getContext('2d');
+const logEl = $('log'), inp = $('inp'), sendBtn = $('send'),
+      micBtn = $('mic'), muteBtn = $('mute'), resetBtn = $('reset');
+const statusEl = $('status'), bodyChip = $('bodyChip');
+
+let uiState = 'idle', amp = 0, t = 0, DPR = 1, W = 0, H = 0;
+let speaking = false, busy = false;
+
+const PALETTE = {
+  idle:      ['#5b8cff', '#7b5cff'],
+  listening: ['#22e3ff', '#39a0ff'],
+  thinking:  ['#ffb86b', '#ff7bd5'],
+  speaking:  ['#c06bff', '#6ea8ff'],
+};
+const colors = () => PALETTE[uiState] || PALETTE.idle;
+
+function hexA(hex, a) {
+  let h = hex.replace('#', '');
+  if (h.length === 3) h = h.split('').map(c => c + c).join('');
+  const n = parseInt(h, 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+function resize() {
+  const size = Math.max(240, Math.min(430, Math.min(window.innerWidth, window.innerHeight) * 0.60));
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.style.width = size + 'px';
+  canvas.style.height = size + 'px';
+  canvas.width = Math.round(size * DPR);
+  canvas.height = Math.round(size * DPR);
+  W = canvas.width; H = canvas.height;
+}
+window.addEventListener('resize', resize);
+resize();
+
+/* ---------- mic amplitude (drives the orb) ---------- */
+let audioCtx = null, analyser = null, timeData = null;
+
+async function initAudio() {
+  if (analyser) return;
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const src = audioCtx.createMediaStreamSource(stream);
+  analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 512;
+  timeData = new Uint8Array(analyser.fftSize);
+  src.connect(analyser);
+}
+
+function micLevel() {
+  if (!analyser || !timeData) return 0;
+  analyser.getByteTimeDomainData(timeData);
+  let sum = 0;
+  for (let i = 0; i < timeData.length; i++) {
+    const v = (timeData[i] - 128) / 128;
+    sum += v * v;
+  }
+  return Math.min(1, Math.sqrt(sum / timeData.length) * 3.4);
+}
+
+function targetAmp() {
+  if (speaking) return 0.35 + 0.28 * Math.abs(Math.sin(t * 9)) + 0.10 * Math.random();
+  if (uiState === 'listening') return Math.max(0.18, micLevel());
+  if (uiState === 'thinking') return 0.28 + 0.08 * Math.sin(t * 3);
+  return 0.15 + 0.06 * Math.sin(t * 1.25);
+}
+
+function draw() {
+  t += 0.016;
+  const target = targetAmp();
+  amp += (target - amp) * 0.14;
+  const [c1, c2] = colors();
+  const R = Math.min(W, H) / 2;
+  ctx.clearRect(0, 0, W, H);
+  ctx.save();
+  ctx.translate(W / 2, H / 2);
+  ctx.globalCompositeOperation = 'lighter';
+
+  const glow = ctx.createRadialGradient(0, 0, R * 0.05, 0, 0, R * 0.98);
+  glow.addColorStop(0, hexA(c1, 0.50 + amp * 0.35));
+  glow.addColorStop(0.45, hexA(c2, 0.26 + amp * 0.22));
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
+
+  for (let k = 0; k < 3; k++) {
+    const rr = R * (0.50 + k * 0.13) * (1 + amp * 0.10);
+    ctx.beginPath();
+    ctx.strokeStyle = hexA(k % 2 ? c1 : c2, 0.34 - k * 0.08);
+    ctx.lineWidth = (2.4 - k * 0.55) * DPR;
+    const start = t * (0.55 + k * 0.4) + k * 1.7;
+    ctx.arc(0, 0, rr, start, start + Math.PI * (1.25 - k * 0.15));
+    ctx.stroke();
+  }
+
+  const coreR = R * 0.31 * (1 + amp * 0.24);
+  const core = ctx.createRadialGradient(-coreR * 0.3, -coreR * 0.35, coreR * 0.08, 0, 0, coreR);
+  core.addColorStop(0, 'rgba(255,255,255,0.96)');
+  core.addColorStop(0.38, hexA(c1, 0.92));
+  core.addColorStop(1, hexA(c2, 0.22));
+  ctx.fillStyle = core;
+  ctx.beginPath(); ctx.arc(0, 0, coreR, 0, Math.PI * 2); ctx.fill();
+
+  ctx.fillStyle = 'rgba(255,255,255,' + (0.10 + amp * 0.14) + ')';
+  ctx.beginPath();
+  ctx.ellipse(-coreR * 0.28, -coreR * 0.32, coreR * 0.34, coreR * 0.22, -0.6, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+function setState(s) {
+  uiState = s;
+  document.body.dataset.state = s;
+  statusEl.textContent = s;
+}
+
+/* ---------- voice out ---------- */
+const synth = window.speechSynthesis;
+let voiceOn = true, voice = null;
+function loadVoice() {
+  if (!synth) return;
+  const vs = synth.getVoices().filter(v => /^en/i.test(v.lang));
+  voice = vs.find(v => /zira|aria|jenny|female|samantha|google uk english female/i.test(v.name)) || vs[0] || null;
+}
+if (synth) { loadVoice(); synth.onvoiceschanged = loadVoice; }
+
+function speak(text) {
+  if (!voiceOn || !synth || !text) return;
+  synth.cancel();
+  const u = new SpeechSynthesisUtterance(text.replace(/\s+/g, ' ').slice(0, 900));
+  u.rate = 1.04; u.pitch = 1.06;
+  if (voice) u.voice = voice;
+  u.onstart = () => { speaking = true; setState('speaking'); };
+  u.onend = () => { speaking = false; if (!busy) setState('idle'); };
+  u.onerror = () => { speaking = false; if (!busy) setState('idle'); };
+  synth.speak(u);
+}
+
+/* ---------- voice in ---------- */
+let recog = null, recogOn = false, finalText = '';
+function makeRecog() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return null;
+  const r = new SR();
+  r.lang = 'en-IN'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
+  r.onstart = () => { recogOn = true; setState('listening'); };
+  r.onresult = (e) => {
+    let txt = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) txt += e.results[i][0].transcript;
+    inp.value = txt.trim();
+    if (e.results[e.results.length - 1].isFinal) finalText = txt.trim();
+  };
+  r.onerror = (e) => { flash('mic: ' + e.error); };
+  r.onend = () => {
+    recogOn = false;
+    const txt = (finalText || inp.value).trim();
+    finalText = '';
+    if (txt) send(txt);
+    else if (!busy) setState('idle');
+  };
+  return r;
+}
+async function toggleMic() {
+  if (!recog) recog = makeRecog();
+  if (!recog) { flash('Voice input needs Chrome or Edge.'); return; }
+  if (recogOn) { try { recog.stop(); } catch (e) {} return; }
+  try { await initAudio(); } catch (e) {}
+  try { recog.start(); } catch (e) { flash('mic busy'); }
+}
+
+/* ---------- chat ---------- */
+function addMsg(role, text, typing) {
+  const wrap = document.createElement('div');
+  wrap.className = 'msg ' + role;
+  const b = document.createElement('div');
+  b.className = 'bubble' + (typing ? ' typing' : '');
+  b.textContent = text;
+  wrap.appendChild(b);
+  logEl.appendChild(wrap);
+  logEl.scrollTop = logEl.scrollHeight;
+  return { wrap, b };
+}
+function flash(msg) { addMsg('bot', msg); }
+
+async function send(text) {
+  text = (text || inp.value || '').trim();
+  if (!text || busy) return;
+  inp.value = '';
+  addMsg('user', text);
+  busy = true; sendBtn.disabled = true; setState('thinking');
+  const { wrap, b } = addMsg('bot', '…', true);
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text })
+    });
+    const d = await res.json();
+    b.classList.remove('typing');
+    b.textContent = d.reply || '(no answer)';
+    if (d.trace && d.trace.length) {
+      const tr = document.createElement('div');
+      tr.className = 'trace';
+      tr.textContent = d.trace.map(x => x.tool + ': ' + x.result).join('   ·   ');
+      wrap.appendChild(tr);
+    }
+    if (d.body) setBody(d.body);
+    logEl.scrollTop = logEl.scrollHeight;
+    speak(d.reply || '');
+  } catch (e) {
+    b.classList.remove('typing');
+    b.textContent = 'My brain slipped: ' + e;
+  } finally {
+    busy = false; sendBtn.disabled = false;
+    if (!speaking) setState('idle');
+  }
+}
+
+/* ---------- body + wiring ---------- */
+function setBody(txt) { bodyChip.textContent = txt || ''; }
+async function refreshState() {
+  try {
+    const r = await fetch('/api/state');
+    const d = await r.json();
+    setBody(d.body);
+    bodyChip.title = d.model + ' · ctx ' + d.ctx;
+  } catch (e) { setBody('server offline'); }
+}
+
+sendBtn.onclick = () => send();
+inp.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
+micBtn.onclick = toggleMic;
+muteBtn.onclick = () => {
+  voiceOn = !voiceOn;
+  muteBtn.classList.toggle('on', voiceOn);
+  muteBtn.textContent = voiceOn ? '🔊' : '🔇';
+  if (!voiceOn && synth) synth.cancel();
+};
+resetBtn.onclick = async () => {
+  await fetch('/api/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  logEl.innerHTML = '';
+  setState('idle');
+  flash('Cleared.');
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden && synth) synth.cancel(); });
+
+refreshState();
+setInterval(refreshState, 20000);
+addMsg('bot', "I'm awake. This laptop is my body, and yes - I can feel it. What do you need?");
+</script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+# Runtime state and private data — never commit these
+memory.md
+jarvis_log.txt
+config.json
+.jarvis_backups/
+.jarvis/
+sandbox/
+tempmodels/
+
+# Python
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

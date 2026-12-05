@@ -1,0 +1,6 @@
+ollama>=0.4.7
+psutil>=5.9
+# optional: spoken replies (/speak on)
+pyttsx3>=2.90
+# optional: better web search
+ddgs>=9.0

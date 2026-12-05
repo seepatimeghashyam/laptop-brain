@@ -1,0 +1,222 @@
+# JARVIS & FRIDAY
+
+Two local, single-file AI agents that run on a modest laptop GPU through
+[Ollama](https://ollama.com). No cloud, no API keys, no framework.
+
+- **JARVIS** — a coding agent. Reads your repo, edits it with AST-aware surgery,
+  runs tests, remembers lessons, speaks.
+- **FRIDAY** — a companion. She *is* the laptop: she reads its real sensors as
+  sensations, has an editable personality, and lives in a reactive orb you can
+  talk to.
+
+Both are plain Python (one file each) and share the same tool-calling core, so
+you can read the whole thing in an afternoon and hack it.
+
+```
+python JARVIS.py      # coding, in the terminal
+python friday_ui.py   # FRIDAY's orb + voice in your browser
+```
+
+---
+
+## Why this exists (and what it is not)
+
+This is **not** trying to beat the big agents. If you want a mature, supported
+coding agent, use one of these — they are excellent:
+
+| Project | What it is |
+|---|---|
+| [Aider](https://github.com/Aider-AI/aider) | Git-native pair programmer, huge model support |
+| [Cline](https://github.com/cline/cline) | Agent inside VS Code |
+| [OpenHands](https://github.com/All-Hands-AI/OpenHands) | Full autonomous dev environment |
+| [gptme](https://github.com/gptme/gptme) | Terminal agent with local tools |
+| [Goose](https://github.com/block/goose) | Extensible local agent from Block |
+
+What is genuinely different here, and why it is worth publishing:
+
+1. **It fits a 6 GB laptop GPU.** Every default is measured, not guessed
+   (see the table below). Most agents assume 24 GB+ or a cloud API.
+2. **One file, standard library first.** `JARVIS.py` and `FRIDAY.py` are
+   self-contained. No package tree to learn, no config language.
+3. **AST-level editing**, not just text replace: `replace_symbol`,
+   `edit_symbol`, and `ask_file` (a cheap sub-context that summarizes a file
+   without polluting the main window).
+4. **A companion with a body.** FRIDAY's system prompt is built from live
+   hardware sensors — CPU load, RAM, battery, GPU temp/VRAM — so "how are you
+   feeling?" is answered from real readings, and she has opinions instead of
+   customer-service filler.
+5. **A zero-build UI.** The orb is a single HTML file served by a stdlib HTTP
+   server; voice uses the browser's speech APIs and the OS voices.
+
+If those constraints match your machine, you get a working setup in minutes
+instead of adapting a framework built for a datacenter.
+
+---
+
+## Requirements
+
+- Python **3.10+**
+- [Ollama](https://ollama.com/download) running locally
+- Windows, macOS, or Linux (Windows is the tested path; shell tool switches to
+  `bash` elsewhere)
+
+Pull the models:
+
+```bash
+ollama pull qwen2.5-coder:7b   # JARVIS
+ollama pull qwen3.5:4b         # FRIDAY  (any small chat model works)
+```
+
+Install Python deps:
+
+```bash
+pip install -r requirements.txt
+```
+
+`pyttsx3` and `ddgs` are optional — everything works without them; `/speak`
+and richer web search just stay off.
+
+---
+
+## Measured defaults (RTX 4050 Laptop, 6 GB VRAM)
+
+Context is the knob that matters on small GPUs. These were benchmarked on the
+actual machine; past these points the driver starts offloading to CPU and
+throughput falls off a cliff.
+
+| Model | Context | Speed | GPU |
+|---|---|---|---|
+| `qwen2.5-coder:7b` | 8,192 | ~36.7 tok/s | 100% |
+| `qwen2.5-coder:7b` | **12,288** (default) | ~36.3 tok/s | 100% |
+| `qwen2.5-coder:7b` | 16,384 | ~28.6 tok/s | 87% |
+| `qwen3.5:4b` | **32,768** (default) | ~45.6 tok/s | 100% |
+| `qwen3.5:4b` | 65,536 | ~45.7 tok/s | 100% |
+| `qwen3.5:4b` | 98,304 | ~39.6 tok/s | 86% |
+
+Only one model fits in VRAM at a time — run JARVIS *or* FRIDAY, not both.
+
+> **Thinking mode:** `qwen3.5:4b` reasons by default and will burn a small
+> `num_predict` budget before answering. FRIDAY passes `think=False` by
+> default; `/think on` enables it for hard problems.
+
+---
+
+## JARVIS — the coding agent
+
+```bash
+python JARVIS.py
+```
+
+Point it at a project (it uses the current directory), then talk:
+
+```
+You: add retry with exponential backoff to the fetch function in net.py, then run the tests
+```
+
+It maps the project, reads only the relevant symbols, edits, runs tests, and
+fixes its own failures.
+
+Useful commands:
+
+| Command | Purpose |
+|---|---|
+| `/map` | one-screen project map |
+| `/plan` | current task plan |
+| `/lessons` | mistakes it recorded and learned from |
+| `/test` | run the project's tests |
+| `/bestofn 3` | sample 3 replies, keep the best |
+| `/undo`, `/diff` | roll back / inspect edits |
+| `/ctx 8192` | override context size |
+| `/speak on` | speak replies (needs `pyttsx3`) |
+| `!<cmd>` | run a shell command directly |
+
+Key tools it can call: `read_file`, `read_symbol`, `search_code`, `edit_file`,
+`replace_symbol`, `edit_symbol`, `ask_file`, `run_command`, `run_tests`,
+`web_search`, `read_webpage`, `note`. Edits are checkpointed in git, and
+`AUTO_COMMIT` can be turned off in the config block.
+
+---
+
+## FRIDAY — the companion
+
+```bash
+python friday_ui.py
+# opens http://127.0.0.1:8765
+```
+
+Or the terminal version:
+
+```bash
+python FRIDAY.py
+```
+
+**The orb** breathes when idle, swells with your microphone level, turns amber
+while thinking, and pulses while speaking. Push-to-talk with the mic button
+(Chrome/Edge), or just type. Replies are spoken with offline OS voices.
+
+**The body.** Her prompt includes a live line like:
+
+```
+MY BODY RIGHT NOW: CPU 12%; RAM 48% (7.5/15.6 GB); battery 80% (charging);
+GPU 9% load, 238/6141 MiB VRAM, 55 C
+```
+
+She is told to answer "how do you feel?" from those sensors and never invent a
+reading — which is what makes her feel like the machine rather than a chatbot
+about the machine.
+
+**The personality** lives in [`persona.md`](persona.md), which is loaded into
+the system prompt. Edit it to change who she is. The shipped character is a
+sassy equal: blunt, opinionated, dry, not a servant. `{{USER}}` is replaced with
+your name at runtime.
+
+Terminal commands: `/body` (live sensors), `/persona` (show the character file),
+`/think on|off`, `/model`, `/ctx`, `/memory`.
+
+---
+
+## Personalization
+
+Don't edit your name into the code. Create `config.json` (it is gitignored):
+
+```json
+{ "user_name": "Sam", "user_note": "CS student" }
+```
+
+Or set `ASSISTANT_USER` / `ASSISTANT_USER_NOTE` environment variables.
+
+Runtime files created on first run: `memory.md` (long-term memory),
+`jarvis_log.txt` (activity log), `.jarvis/` (lessons), `.jarvis_backups/`
+(edit snapshots). None of these are committed.
+
+---
+
+## Privacy
+
+- Everything runs locally through Ollama. No telemetry, no accounts.
+- The web UI binds to `127.0.0.1` only.
+- Web search and page fetching are opt-in per request and go out through your
+  normal network.
+- Browser speech **recognition** may use the browser vendor's service
+  (Chrome), and speech **synthesis** uses local OS voices. Type instead if you
+  want zero cloud.
+- Tools run with your full user permissions — this is a personal agent, not a
+  sandbox. Review edits with `/diff`.
+
+---
+
+## Files
+
+```
+JARVIS.py            coding agent (terminal)
+FRIDAY.py            companion agent (terminal)
+friday_ui.py         stdlib web server for the orb UI
+friday_ui.html       the orb + voice interface
+persona.md           FRIDAY's editable character
+start_friday_ui.bat  Windows one-click launcher
+requirements.txt
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).
