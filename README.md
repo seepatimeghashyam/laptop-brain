@@ -234,7 +234,7 @@ python -m pytest -q tests
 The suite covers line-ending/encoding round trips, binary detection, taint
 gating, UI token/origin checks, auto-commit refusal, history budgeting, path
 parsing with spaces, study chunking, and FRIDAY's placeholder guard/compaction.
-CI runs it on Windows and Linux (see `.github/workflows/ci.yml`).
+CI is configured to run it on Windows and Linux (see `.github/workflows/ci.yml`).
 
 ---
 
