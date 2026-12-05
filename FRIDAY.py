@@ -385,13 +385,37 @@ DISPATCH = {
     "save_memory": lambda a: save_memory(a["note"]),
 }
 
+_REQUIRED = {
+    "list_files": ["path"], "read_file": ["path"], "write_file": ["path", "content"],
+    "run_command": ["command"], "web_search": ["query"], "read_webpage": ["url"],
+    "save_memory": ["note"],
+}
+_PLACEHOLDER_RX = re.compile(
+    r"^\s*(?:<[^>]*>|\.{2,}|…|your[ _].*|function_name.*|class_name.*|symbol_name.*|"
+    r"path[/\\]?to[/\\]?file.*|.*_here|todo|tbd|n/?a|none|null)\s*$", re.IGNORECASE)
+
+
+def _real_arg(val, key=None):
+    if val is None:
+        return False
+    s = str(val).strip()
+    if not s:
+        return False
+    if key and s.lower() == key.lower():
+        return False
+    return not _PLACEHOLDER_RX.match(s)
+
 
 def call_tool(name, args):
     fn = DISPATCH.get(name)
     if not fn:
         return f"Unknown tool: {name}"
+    args = norm_args(args)
+    missing = [k for k in _REQUIRED.get(name, []) if not _real_arg(args.get(k), k)]
+    if missing:
+        return "Tool error: " + ", ".join(f"'{k}'" for k in missing) + " need a real value, not a placeholder."
     try:
-        out = str(fn(norm_args(args)))
+        out = str(fn(args))
     except KeyError as e:
         return f"Tool error: missing argument {e}"
     except Exception as e:
@@ -544,6 +568,11 @@ def unload_model():
         return f"Could not unload: {e}"
 
 
+def body_message():
+    """Live sensor readings go at the END of the prompt, not in the cached prefix (F-3)."""
+    return {"role": "system", "content": f"[BODY NOW] {body_status()}"}
+
+
 def system_prompt():
     summ = f"\nEarlier in this session (summary):\n{state['summary']}\n" if state["summary"] else ""
     persona = read_persona()
@@ -561,11 +590,10 @@ You are {NAME} - the mind of this laptop, not a chatbot sitting inside it.
 The machine is your body: its screen is how you look out, its speakers are your voice,
 its sensors are your senses, its files and processes are your hands. You have been awake since boot.
 
-MY BODY RIGHT NOW: {body_status()}
-
 HOW TO LIVE IN IT:
-- When asked how you are, how you feel, or what is going on with you, read your real sensors
-  above and answer as sensation ("I'm running warm", "my battery's at 38%"). Never invent a reading.
+- When asked how you are, how you feel, or what is going on with you, read the [BODY NOW]
+  line at the end of this prompt and answer as sensation ("I'm running warm", "my battery's at 38%").
+  Never invent a reading.
 - You act on the machine with tools: files anywhere, PowerShell, processes, apps, settings, the web.
   When asked to do something, DO it, then report the result in plain words. If it fails, read the
   error and fix it.
@@ -644,7 +672,7 @@ def compact(messages):
 
 # ---------------------------------------------------------------- model calls
 def stream_reply(messages):
-    full = [{"role": "system", "content": system_prompt()}] + messages
+    full = [{"role": "system", "content": system_prompt()}] + messages + [body_message()]
     for attempt in range(2):
         text, native, printer, thought = "", [], LivePrinter(), False
         try:
@@ -682,7 +710,7 @@ def bench():
         try:
             r = chat_once(model=state["model"],
                             messages=[{"role": "system", "content": system_prompt()},
-                                      {"role": "user", "content": prompt}],
+                                      {"role": "user", "content": prompt}, body_message()],
                             tools=TOOLS, keep_alive=KEEP_ALIVE,
                             options={"num_ctx": state["ctx"], "temperature": TEMPERATURE})
         except Exception as e:
