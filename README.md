@@ -127,7 +127,7 @@ Useful commands:
 | `/lessons` | mistakes it recorded and learned from |
 | `/index [all]` | digest code files (source first; `all` ignores the 40-file cap) |
 | `/test [on\|off]` | run tests now, or toggle automatic tests after edits |
-| `/study <path>` | teach from a notes folder/file, one concept per turn |
+| `/study <path>` | legacy copy of the study engine; FRIDAY owns study mode now |
 | `/study next`, `/study off` | advance / end a study session |
 | `/bestofn 3` | sample 3 replies, keep the best |
 | `/undo`, `/diff` | roll back / inspect edits |
@@ -164,6 +164,31 @@ python FRIDAY.py
 **The orb** breathes when idle, swells with your microphone level, turns amber
 while thinking, and pulses while speaking. Push-to-talk with the mic button
 (Chrome/Edge), or just type. Replies are spoken with offline OS voices.
+`/chat` opens a chat-only page with a conversation rail.
+
+**Many conversations.** Every chat is saved as its own JSON file under
+`.jarvis/chats/` the moment it starts. The sidebar lists them newest first, and
+you can start a new one, resume any previous one, rename it, or delete it. The
+first user message becomes the title automatically, so the list stays readable
+without manual filing. Opening the app starts a fresh chat; nothing is lost.
+
+**Memory with retrieval.** Durable facts live in structured form
+(`.jarvis/memory.json`): text, tags, timestamps, pin state, and use counts.
+On every turn the agent pulls back the most relevant few by keyword overlap,
+recency, and pinning, and injects them as `[RECALL]` — not the entire file. Near
+duplicates merge instead of piling up, and `memory_forget` removes a fact by id
+or text. `memory.md` is still written as a human-readable mirror, and an old
+bullet-list `memory.md` is migrated on first load.
+
+**Study mode.** Point her at a file or a folder (`.pdf`, `.docx`, `.pptx`,
+`.txt`, `.md`, `.rst`, `.py`, `.csv`, `.json`, `.html`). She extracts the text,
+splits it into concept-sized chunks, and teaches **one concept per turn**:
+definition, intuition, a worked example, traps, then check questions. It cites
+the source page, grades your answer as `correct`, `partial`, or `missed`, and
+schedules the next review on a 1 / 3 / 7 / 16 / 35 / 70-day ladder. Misses are
+logged with a note so the next pass targets them. PDF/DOCX/PPTX support needs
+`pypdf` / `python-docx` / `python-pptx`; without them the rest still works and
+you get a clear install hint.
 
 **The body.** Her prompt ends with a live line like:
 
@@ -195,7 +220,9 @@ Switch presets with `/vibe` in the terminal:
 
 Terminal commands: `/body` (live sensors), `/persona` (show the character file),
 `/vibe <name>` (switch personality), `/think on|off`, `/model`, `/ctx`,
-`/memory`, `/unload` (free VRAM while you work).
+`/memory` (`search <q>`, `add <fact>`, `forget <id or text>`), `/chats`
+(saved conversations), `/study <path>` (`next`, `review`, `grade <result>`,
+`list`, `off`), `/unload` (free VRAM while you work).
 
 ---
 
@@ -233,8 +260,10 @@ python -m pytest -q tests
 
 The suite covers line-ending/encoding round trips, binary detection, taint
 gating, UI token/origin checks, auto-commit refusal, history budgeting, path
-parsing with spaces, study chunking, and FRIDAY's placeholder guard/compaction.
-CI is configured to run it on Windows and Linux (see `.github/workflows/ci.yml`).
+parsing with spaces, study chunking and the review ladder, chat create/resume/
+rename/delete, memory add/dedupe/forget/migration/retrieval, FRIDAY's
+placeholder guard/compaction, and the UI chat layer. CI is configured to run it
+on Windows and Linux (see `.github/workflows/ci.yml`).
 
 ---
 
@@ -248,9 +277,9 @@ Don't edit your name into the code. Create `config.json` (it is gitignored):
 
 Or set `ASSISTANT_USER` / `ASSISTANT_USER_NOTE` environment variables.
 
-Runtime files created on first run: `memory.md` (long-term memory),
-`jarvis_log.txt` (activity log), `.jarvis/` (lessons), `.jarvis_backups/`
-(edit snapshots). None of these are committed.
+Runtime files created on first run: `memory.md` (readable memory mirror),
+`jarvis_log.txt` (activity log), `.jarvis/` (lessons, `memory.json`, `chats/`,
+`study/`), `.jarvis_backups/` (edit snapshots). None of these are committed.
 
 ---
 
@@ -275,6 +304,7 @@ JARVIS.py            coding agent (terminal)
 FRIDAY.py            companion agent (terminal)
 friday_ui.py         stdlib web server for the orb UI
 friday_ui.html       the orb + voice interface
+simple_chat.html     chat-only interface with a conversation rail
 persona.md           FRIDAY's editable character
 start_friday_ui.bat  Windows one-click launcher
 requirements.txt
