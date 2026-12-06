@@ -33,6 +33,7 @@ def friday(tmp_path, monkeypatch):
     monkeypatch.setitem(F.state, "confirm", False)
     monkeypatch.setitem(F.state, "tainted", False)
     monkeypatch.setitem(F.state, "ui", False)
+    F._WEB_CACHE.update(key=None, text="", at=0.0)
     return F
 
 

@@ -73,11 +73,12 @@ Install Python deps:
 pip install -r requirements.txt
 ```
 
-`pyttsx3` and `ddgs` are optional — everything works without them; `/speak`
-and richer web search just stay off. For a neural offline voice, install
-`sherpa-onnx` and point `FRIDAY_TTS_MODEL` / `FRIDAY_TTS_TOKENS` at a
-VITS/Piper voice; she probes at startup and falls back to the OS voice when
-that model is missing.
+`pyttsx3` and `ddgs` are optional — everything works without them; without
+pyttsx3 there is no voice, and without ddgs web search falls back to Bing and
+DuckDuckGo scraping instead of the faster Yahoo path. For a neural offline
+voice, install `sherpa-onnx` and point `FRIDAY_TTS_MODEL` / `FRIDAY_TTS_TOKENS`
+at a VITS/Piper voice; she probes at startup and falls back to the OS voice
+when that model is missing.
 
 ---
 
@@ -187,6 +188,22 @@ duplicates merge instead of piling up, and `memory_forget` removes a fact by id
 or text. `memory.md` is still written as a human-readable mirror, and an old
 bullet-list `memory.md` is migrated on first load.
 
+**Live web, automatically.** When a question depends on something that may have
+changed — news, prices, releases, scores, weather, "latest", a named office
+holder — FRIDAY searches before she answers and injects the results as
+`[WEB NOW]`. She is told that block is fresher than her training data and must
+cite a source URL from it. Results are ranked for relevance (a GPU question is
+not answered with a news homepage), duplicate domains are dropped, the two or
+three best results are kept, and the whole search has a 20-second budget.
+Measured on this machine over 8 representative queries: **3.5 s median, 5.3 s
+max**, all 8 answered. A warm in-UI turn that triggered a search produced its
+first token at **4.9 s** (search included) and finished in 5.8 s; the follow-up
+turn started streaming at **0.44 s**.
+
+`FRIDAY_AUTO_WEB=0` disables automatic searches (the `web_search` tool still
+works). `FRIDAY_WEB_BUDGET` and `FRIDAY_WEB_TTL` change the time budget and the
+5-minute result cache.
+
 **Study mode.** Point her at a file or a folder (`.pdf`, `.docx`, `.pptx`,
 `.txt`, `.md`, `.rst`, `.py`, `.csv`, `.json`, `.html`). She extracts the text,
 splits it into concept-sized chunks, and teaches **one concept per turn**:
@@ -245,9 +262,9 @@ This is a full-access personal agent, not a sandbox, but the sharp edges are gua
   you visit cannot silently drive the agent.
 - **Untrusted content is tainted.** Web results are wrapped in explicit
   delimiters and, once a web page or an outside file enters a turn,
-  `run_command` and the edit tools require a confirmation until the next user
-  message. Project files stay trusted so normal read → edit loops are not
-  interrupted.
+  `run_command` and the edit tools are refused until the next user message;
+  in the terminal you get a yes/no prompt, in the UI she asks you in chat.
+  Project files stay trusted so normal read → edit loops are not interrupted.
 - **No surprise commits.** Auto-commit is off by default and refuses files that
   were already dirty before the turn.
 - **No line-ending or encoding damage.** Edits write back the file's original
@@ -271,9 +288,10 @@ The suite covers line-ending/encoding round trips, binary detection, taint
 gating, UI token/origin checks, auto-commit refusal, history budgeting, path
 parsing with spaces, study chunking and the review ladder, chat create/resume/
 rename/delete, memory add/dedupe/forget/migration/retrieval, FRIDAY's
-placeholder guard/compaction, the UI chat layer, token streaming, idle unload,
-and TTS engine selection. CI is configured to run it
-on Windows and Linux (see `.github/workflows/ci.yml`).
+placeholder guard/compaction, web result parsing and relevance filtering,
+automatic search cleanup/budget, the UI chat layer, token streaming, idle
+unload, and TTS engine selection. CI is configured to run it on Windows and
+Linux (see `.github/workflows/ci.yml`).
 
 ---
 
@@ -297,8 +315,9 @@ Runtime files created on first run: `memory.md` (readable memory mirror),
 
 - Everything runs locally through Ollama. No telemetry, no accounts.
 - The web UI binds to `127.0.0.1` only.
-- Web search and page fetching are opt-in per request and go out through your
-  normal network.
+- Web search and page fetching go out through your normal network. FRIDAY runs
+  a search automatically for time-sensitive questions; set `FRIDAY_AUTO_WEB=0`
+  to make every lookup explicit.
 - Browser speech **recognition** may use the browser vendor's service
   (Chrome), and speech **synthesis** uses local OS voices or a local neural
   model. Type instead if you want zero cloud.

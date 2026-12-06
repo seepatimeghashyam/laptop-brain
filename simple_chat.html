@@ -266,7 +266,7 @@ const post = (path, body) => fetch(path, {
 }).then(r => r.json());
 
 /* Read /api/chat's SSE body, calling onDelta for each text chunk. */
-async function chatStream(text, onDelta) {
+async function chatStream(text, onDelta, onStatus) {
   const r = await fetch('/api/chat', {
     method: 'POST', headers: jsonHeaders(),
     body: JSON.stringify({text, stream: true}),
@@ -286,6 +286,7 @@ async function chatStream(text, onDelta) {
       let ev;
       try { ev = JSON.parse(frame.slice(6)); } catch (e) { continue; }
       if (ev.type === 'delta') onDelta(ev.text || '');
+      else if (ev.type === 'status') onStatus(ev.text || '');
       else if (ev.type === 'done') final = ev;
       else if (ev.type === 'error') throw new Error(ev.text || 'stream error');
     }
@@ -624,6 +625,8 @@ async function send(text) {
       if (!streamed) { streamed = true; b.classList.remove('typing'); b.textContent = ''; }
       queued += chunk;
       if (!raf) raf = requestAnimationFrame(flush);
+    }, (msg) => {
+      if (!streamed) b.textContent = msg;
     });
     if (raf) { cancelAnimationFrame(raf); flush(); }
     b.classList.remove('typing');

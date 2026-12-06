@@ -223,16 +223,20 @@ else:
     TTS_ENGINE = TTS()
 
 
-def run_turn(user_text, on_delta=None):
+def run_turn(user_text, on_delta=None, on_status=None):
     """One full agent turn, reusing FRIDAY's tools + prompt. Returns (reply, trace).
 
     on_delta, when given, receives text as the model produces it (used by the
-    streaming UI endpoint). Without it the turn still streams from Ollama, just
-    without forwarding the tokens anywhere.
+    streaming UI endpoint). on_status announces slow work such as a web lookup.
+    Without on_delta the turn still streams from Ollama, just without forwarding
+    the tokens anywhere.
     """
     # Work on a copy so a failed turn never leaves a half-written conversation behind.
     # Compact first: the browser UI otherwise grows until the context overflows (F-2).
     F.state["tainted"] = False
+    if on_status and F.AUTO_WEB and F.needs_web(user_text):
+        on_status("searching the web...")
+    F.auto_web_context(user_text)
     msgs, summary = F.compact_with(list(STATE["messages"]), STATE.get("summary", ""))
     msgs.append({"role": "user", "content": user_text})
     trace, final_text, seen = [], "", {}
@@ -365,6 +369,14 @@ class DeltaSink:
             # Broken pipe / reset: let the turn finish and persist without a reader.
             self.alive = False
 
+    def status(self, text):
+        if not self.alive or not text:
+            return
+        try:
+            self.handler.event({"type": "status", "text": text})
+        except OSError:
+            self.alive = False
+
 
 def _html_with_token(path):
     html = path.read_text(encoding="utf-8")
@@ -484,7 +496,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "body": F.body_status()})
                         return
                     with _lock:
-                        reply, trace = run_turn(text, on_delta=sink)
+                        reply, trace = run_turn(text, on_delta=sink, on_status=sink.status)
                         chat = current_chat()
                     self.event({
                         "type": "done", "reply": reply, "trace": trace, "body": F.body_status(),
