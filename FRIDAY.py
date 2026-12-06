@@ -578,9 +578,10 @@ _TOOL_START = re.compile(r'\{\s*"name"\s*:|<tool_call>|<tool_response>|`{3}(?:js
 
 
 class LivePrinter:
-    """Streams text to the screen but hides anything that looks like a text-JSON tool call."""
+    """Streams text onward but hides anything that looks like a text-JSON tool call."""
 
-    def __init__(self):
+    def __init__(self, emit=None):
+        self.emit = emit or (lambda s: print(s, end="", flush=True))
         self.pending, self.hidden = "", False
 
     def feed(self, tok):
@@ -589,19 +590,19 @@ class LivePrinter:
         self.pending += tok
         m = _TOOL_START.search(self.pending)
         if m:
-            print(self.pending[:m.start()], end="", flush=True)
+            self.emit(self.pending[:m.start()])
             self.pending, self.hidden = "", True
             return
         tail = self.pending[-24:]
         idx = max(tail.rfind("{"), tail.rfind("<"), tail.rfind("`"))
         keep = len(tail) - idx if idx != -1 else 0
         cut = len(self.pending) - keep
-        print(self.pending[:cut], end="", flush=True)
+        self.emit(self.pending[:cut])
         self.pending = self.pending[cut:]
 
     def finish(self):
         if not self.hidden and self.pending:
-            print(self.pending, end="", flush=True)
+            self.emit(self.pending)
         self.pending = ""
 
 
@@ -1460,6 +1461,27 @@ def chat_once(**kw):
             return r
         except (ollama.ResponseError, TypeError) as e:
             if attempt == 0 and state["think_ok"] and "think" in str(e).lower():
+                state["think_ok"] = False
+                continue
+            raise
+
+
+def chat_stream(**kw):
+    """Yield chat chunks as they arrive, retrying once without think= if rejected.
+
+    Only retries before the first chunk is handed out, so a failure mid-reply
+    never replays text the caller has already seen.
+    """
+    sent = 0
+    for attempt in range(2):
+        try:
+            for chunk in client.chat(**kw, **think_kw(), stream=True):
+                sent += 1
+                yield chunk
+            return
+        except (ollama.ResponseError, TypeError) as e:
+            if (attempt == 0 and not sent and state["think_ok"]
+                    and "think" in str(e).lower()):
                 state["think_ok"] = False
                 continue
             raise

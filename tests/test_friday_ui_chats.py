@@ -1,5 +1,7 @@
 """UI chat layer: open, resume, persist, and run a turn against a saved chat."""
 
+import json
+
 import pytest
 
 import friday_ui as ui
@@ -17,8 +19,14 @@ class _Msg:
     tool_calls = []
 
 
-class _Reply:
+class _Chunk:
+    prompt_eval_count = 12
+    eval_count = 4
     message = _Msg()
+
+
+def _stream(**kw):
+    yield _Chunk()
 
 
 def test_open_chat_creates_and_saves(server):
@@ -38,7 +46,7 @@ def test_open_fresh_reuses_an_empty_chat(server):
 
 
 def test_run_turn_persists_and_autotitles(server, monkeypatch):
-    monkeypatch.setattr(server.F, "chat_once", lambda **kw: _Reply())
+    monkeypatch.setattr(server.F, "chat_stream", _stream)
     server.open_chat(None)
 
     reply, trace = server.run_turn("who are you")
@@ -48,6 +56,24 @@ def test_run_turn_persists_and_autotitles(server, monkeypatch):
     saved = server.F.load_chat(server.STATE["chat_id"])
     assert [m["role"] for m in saved["messages"]] == ["user", "assistant"]
     assert saved["title"] == "who are you"
+
+
+def test_run_turn_forwards_text_as_it_streams(server, monkeypatch):
+    monkeypatch.setattr(server.F, "chat_stream", _stream)
+    server.open_chat(None)
+    seen = []
+
+    server.run_turn("hi", on_delta=seen.append)
+
+    assert "".join(seen) == "hello back"
+    assert server.F.state["prompt_tokens"] == 12
+
+
+def test_sse_frame_is_one_data_line(server):
+    frame = server.sse_event({"type": "delta", "text": "a\nb"})
+
+    assert frame.startswith(b"data: ") and frame.endswith(b"\n\n")
+    assert json.loads(frame[6:]) == {"type": "delta", "text": "a\nb"}
 
 
 def test_open_chat_resumes_messages_and_summary(server):

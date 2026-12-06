@@ -265,6 +265,35 @@ const post = (path, body) => fetch(path, {
   method: 'POST', headers: jsonHeaders(), body: JSON.stringify(body || {})
 }).then(r => r.json());
 
+/* Read /api/chat's SSE body, calling onDelta for each text chunk. */
+async function chatStream(text, onDelta) {
+  const r = await fetch('/api/chat', {
+    method: 'POST', headers: jsonHeaders(),
+    body: JSON.stringify({text, stream: true}),
+  });
+  if (!r.ok || !r.body) throw new Error((await r.text()) || ('HTTP ' + r.status));
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '', final = null;
+  for (;;) {
+    const step = await reader.read();
+    if (step.done) break;
+    buf += dec.decode(step.value, {stream: true});
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const frame = buf.slice(0, i); buf = buf.slice(i + 2);
+      if (!frame.startsWith('data: ')) continue;
+      let ev;
+      try { ev = JSON.parse(frame.slice(6)); } catch (e) { continue; }
+      if (ev.type === 'delta') onDelta(ev.text || '');
+      else if (ev.type === 'done') final = ev;
+      else if (ev.type === 'error') throw new Error(ev.text || 'stream error');
+    }
+  }
+  if (!final) throw new Error('stream ended early');
+  return final;
+}
+
 let uiState = 'idle', speaking = false, busy = false, chatId = null, studyActive = null;
 const ttsEl = $('tts');
 let voiceOn = true, currentVoice = '', ttsUrl = '';
@@ -572,10 +601,23 @@ async function send(text) {
   addMsg('user', text);
   busy = true; $('send').disabled = true; setState('thinking');
   const { wrap, b } = addMsg('bot', '…', true);
+  let streamed = false, queued = '', raf = 0;
+  const flush = () => {
+    raf = 0;
+    if (!queued) return;
+    b.textContent += queued;
+    queued = '';
+    $('log').scrollTop = $('log').scrollHeight;
+  };
   try {
-    const d = await post('/api/chat', {text});
+    const d = await chatStream(text, (chunk) => {
+      if (!streamed) { streamed = true; b.classList.remove('typing'); b.textContent = ''; }
+      queued += chunk;
+      if (!raf) raf = requestAnimationFrame(flush);
+    });
+    if (raf) { cancelAnimationFrame(raf); flush(); }
     b.classList.remove('typing');
-    b.textContent = d.reply || '(no answer)';
+    if (!b.textContent.trim()) b.textContent = d.reply || '(no answer)';
     if (d.trace && d.trace.length) {
       const tr = document.createElement('div');
       tr.className = 'trace';
@@ -587,6 +629,7 @@ async function send(text) {
     $('log').scrollTop = $('log').scrollHeight;
     speak(d.reply || '');
   } catch (e) {
+    if (raf) { cancelAnimationFrame(raf); flush(); }
     b.classList.remove('typing');
     b.textContent = 'My brain slipped: ' + e;
   } finally {

@@ -162,26 +162,53 @@ else:
     TTS_ENGINE = TTS()
 
 
-def run_turn(user_text):
-    """One full agent turn, reusing FRIDAY's tools + prompt. Returns (reply, trace)."""
+def run_turn(user_text, on_delta=None):
+    """One full agent turn, reusing FRIDAY's tools + prompt. Returns (reply, trace).
+
+    on_delta, when given, receives text as the model produces it (used by the
+    streaming UI endpoint). Without it the turn still streams from Ollama, just
+    without forwarding the tokens anywhere.
+    """
     # Work on a copy so a failed turn never leaves a half-written conversation behind.
     # Compact first: the browser UI otherwise grows until the context overflows (F-2).
     msgs, summary = F.compact_with(list(STATE["messages"]), STATE.get("summary", ""))
     msgs.append({"role": "user", "content": user_text})
     trace, final_text, seen = [], "", {}
-    for _ in range(F.MAX_TOOL_ROUNDS):
-        r = F.chat_once(
+    streamed = [False]
+
+    def push(chunk):
+        if on_delta and chunk:
+            streamed[0] = True
+            on_delta(chunk)
+
+    for round_no in range(F.MAX_TOOL_ROUNDS):
+        if round_no and streamed[0]:
+            on_delta("\n\n")
+        parts, native = [], []
+        printer = F.LivePrinter(emit=push) if on_delta else None
+        for chunk in F.chat_stream(
             model=F.state["model"],
             messages=([{"role": "system", "content": F.system_prompt(summary)}]
                       + msgs + [F.context_message(msgs, F.state.get("study"))]),
             tools=F.TOOLS, keep_alive=F.KEEP_ALIVE,
             options={"num_ctx": F.state["ctx"], "temperature": F.TEMPERATURE},
-        )
-        m = r.message
-        text = (m.content or "").strip()
+        ):
+            m = chunk.message
+            if m.content:
+                parts.append(m.content)
+                if printer:
+                    printer.feed(m.content)
+            native.extend(m.tool_calls or [])
+            if getattr(chunk, "prompt_eval_count", None):
+                F.state["prompt_tokens"] = chunk.prompt_eval_count
+            if getattr(chunk, "eval_count", None):
+                F.state["eval_tokens"] = chunk.eval_count
+        if printer:
+            printer.finish()
+        text = "".join(parts).strip()
         # Some models leak the tool result back into the visible text.
         text = re.sub(r"<tool_response>.*?(?:</tool_response>|$)", "", text, flags=re.DOTALL).strip()
-        calls = [(tc.function.name, F.norm_args(tc.function.arguments)) for tc in (m.tool_calls or [])]
+        calls = [(tc.function.name, F.norm_args(tc.function.arguments)) for tc in native]
         if not calls:
             calls, text = F.extract_tool_calls(text)
         entry = {"role": "assistant", "content": text}
@@ -254,6 +281,28 @@ def reset():
     return open_chat(None)
 
 
+def sse_event(obj):
+    """Encode one Server-Sent Event frame."""
+    return ("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8")
+
+
+class DeltaSink:
+    """Forward text as SSE frames, and stop quietly once the browser goes away."""
+
+    def __init__(self, handler):
+        self.handler = handler
+        self.alive = True
+
+    def __call__(self, text):
+        if not self.alive or not text:
+            return
+        try:
+            self.handler.event({"type": "delta", "text": text})
+        except OSError:
+            # Broken pipe / reset: let the turn finish and persist without a reader.
+            self.alive = False
+
+
 def _html_with_token(path):
     html = path.read_text(encoding="utf-8")
     snippet = f"<script>window.FRIDAY_TOKEN={json.dumps(TOKEN)};</script>"
@@ -273,6 +322,21 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
         self.wfile.write(data)
+
+    def begin_stream(self):
+        """Start an SSE response. HTTP/1.0 close delimits the body (no length)."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+
+    def event(self, obj):
+        self.wfile.write(sse_event(obj))
+        self.wfile.flush()
 
     def do_GET(self):
         ok, why = request_ok("GET", self.path, self.headers)
@@ -342,6 +406,29 @@ class Handler(BaseHTTPRequestHandler):
         route = urlparse(self.path).path
         if route == "/api/chat":
             text = (data.get("text") or "").strip()
+            if data.get("stream"):
+                self.begin_stream()
+                sink = DeltaSink(self)
+                try:
+                    if not text:
+                        self.event({"type": "done", "reply": "", "trace": [],
+                                    "body": F.body_status()})
+                        return
+                    with _lock:
+                        reply, trace = run_turn(text, on_delta=sink)
+                        chat = current_chat()
+                    self.event({
+                        "type": "done", "reply": reply, "trace": trace, "body": F.body_status(),
+                        "chat": {"id": chat["id"], "title": chat.get("title") or "New chat"},
+                    })
+                except OSError:
+                    pass
+                except Exception as e:
+                    try:
+                        self.event({"type": "error", "text": str(e)})
+                    except OSError:
+                        pass
+                return
             if not text:
                 self._send(200, json.dumps({"reply": "", "trace": [], "body": F.body_status()}))
                 return

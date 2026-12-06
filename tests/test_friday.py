@@ -66,3 +66,50 @@ def test_plain_prose_is_not_a_tool_call():
 
     assert calls == []
     assert clean.startswith("read_file is one")
+
+
+class _Chunk:
+    def __init__(self, text):
+        self.message = type("M", (), {"content": text, "tool_calls": []})()
+
+
+def test_chat_stream_retries_once_without_think(monkeypatch):
+    calls = []
+
+    class _Client:
+        def chat(self, **kw):
+            calls.append(kw)
+            if len(calls) == 1:
+                raise TypeError("unexpected keyword argument 'think'")
+            return iter([_Chunk("ok")])
+
+    monkeypatch.setattr(F, "client", _Client())
+    monkeypatch.setitem(F.state, "think_ok", True)
+    monkeypatch.setitem(F.state, "think", True)
+
+    out = "".join(c.message.content for c in F.chat_stream(model="m", messages=[]))
+
+    assert out == "ok"
+    assert len(calls) == 2
+    assert "think" not in calls[1]
+
+
+def test_live_printer_hides_a_text_tool_call():
+    out = []
+    p = F.LivePrinter(emit=out.append)
+
+    p.feed('Let me look. {"name": "list_files", "arguments": {}}')
+    p.finish()
+
+    assert "".join(out).strip() == "Let me look."
+
+
+def test_live_printer_flushes_plain_text():
+    out = []
+    p = F.LivePrinter(emit=out.append)
+
+    p.feed("hello ")
+    p.feed("world")
+    p.finish()
+
+    assert "".join(out) == "hello world"
