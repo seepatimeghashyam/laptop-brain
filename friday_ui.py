@@ -18,6 +18,7 @@ import secrets
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -59,7 +60,7 @@ def request_ok(method, path, headers):
     return True, ""
 
 _lock = threading.Lock()
-STATE = {"messages": []}
+STATE = {"chat_id": None, "messages": [], "summary": ""}
 
 # ---------------------------------------------------------------- TTS backend
 class TTS:
@@ -165,13 +166,14 @@ def run_turn(user_text):
     """One full agent turn, reusing FRIDAY's tools + prompt. Returns (reply, trace)."""
     # Work on a copy so a failed turn never leaves a half-written conversation behind.
     # Compact first: the browser UI otherwise grows until the context overflows (F-2).
-    msgs = F.compact(list(STATE["messages"]))
+    msgs, summary = F.compact_with(list(STATE["messages"]), STATE.get("summary", ""))
     msgs.append({"role": "user", "content": user_text})
     trace, final_text, seen = [], "", {}
     for _ in range(F.MAX_TOOL_ROUNDS):
         r = F.chat_once(
             model=F.state["model"],
-            messages=[{"role": "system", "content": F.system_prompt()}] + msgs + [F.body_message()],
+            messages=([{"role": "system", "content": F.system_prompt(summary)}]
+                      + msgs + [F.context_message(msgs, F.state.get("study"))]),
             tools=F.TOOLS, keep_alive=F.KEEP_ALIVE,
             options={"num_ctx": F.state["ctx"], "temperature": F.TEMPERATURE},
         )
@@ -200,12 +202,56 @@ def run_turn(user_text):
             trace.append({"tool": name, "result": first[:200]})
             msgs.append({"role": "tool", "tool_name": name, "content": str(result)})
     STATE["messages"] = msgs
+    STATE["summary"] = summary
+    F.state["summary"] = summary
+    persist_chat()
     return final_text or "(I hit my tool limit without a final answer.)", trace
 
 
+def open_chat(cid=None):
+    """Load a saved chat into the live state, or start a fresh one."""
+    chat = F.load_chat(cid) if cid else None
+    if not chat:
+        chat = F.new_chat()
+    STATE["chat_id"] = chat["id"]
+    STATE["messages"] = list(chat.get("messages") or [])
+    STATE["summary"] = chat.get("summary") or ""
+    F.state["summary"] = STATE["summary"]
+    return chat
+
+
+def open_fresh_chat():
+    """Start clean on open without accumulating empty chats on every restart."""
+    for row in F.list_saved_chats():
+        chat = F.load_chat(row["id"])
+        if chat is not None and not chat.get("messages"):
+            return open_chat(chat["id"])
+    return open_chat(None)
+
+
+def current_chat():
+    if not STATE.get("chat_id"):
+        return open_chat()
+    chat = F.load_chat(STATE["chat_id"]) or {"id": STATE["chat_id"], "title": "New chat"}
+    chat["messages"] = STATE["messages"]
+    chat["summary"] = STATE["summary"]
+    return chat
+
+
+def persist_chat():
+    cid = STATE.get("chat_id")
+    if not cid:
+        return None
+    chat = F.load_chat(cid) or {"id": cid, "title": "New chat", "created": time.time()}
+    chat["messages"] = STATE["messages"]
+    chat["summary"] = STATE["summary"]
+    if chat.get("title") in (None, "", "New chat"):
+        chat["title"] = F.auto_title(chat["messages"])
+    return F.save_chat(chat)
+
+
 def reset():
-    STATE["messages"] = []
-    F.state["summary"] = ""
+    return open_chat(None)
 
 
 def _html_with_token(path):
@@ -245,10 +291,28 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._send(500, f"Missing simple_chat.html: {e}", "text/plain; charset=utf-8")
         elif route == "/api/state":
+            chat = current_chat()
             self._send(200, json.dumps({
                 "name": F.NAME, "model": F.state["model"], "ctx": F.state["ctx"],
                 "body": F.body_status(), "tts": TTS_ENGINE.available(),
                 "voices": TTS_ENGINE.voices(), "current_voice": TTS_ENGINE.voice,
+                "chat": {"id": chat["id"], "title": chat.get("title") or "New chat"},
+                "study": F.state.get("study"),
+            }))
+        elif route == "/api/chats":
+            self._send(200, json.dumps({
+                "chats": F.list_saved_chats(),
+                "current": STATE.get("chat_id"),
+            }))
+        elif route == "/api/chat/current":
+            chat = current_chat()
+            self._send(200, json.dumps({"chat": chat}))
+        elif route == "/api/study/list":
+            study = F.state.get("study")
+            self._send(200, json.dumps({
+                "subjects": F.study_list(),
+                "active": study,
+                "status": F.study_status(study),
             }))
         elif route == "/api/speak":
             # GET ?text=...  -> returns WAV audio
@@ -286,7 +350,11 @@ class Handler(BaseHTTPRequestHandler):
                     reply, trace = run_turn(text)
                 except Exception as e:
                     reply, trace = f"My brain slipped: {e}", []
-            self._send(200, json.dumps({"reply": reply, "trace": trace, "body": F.body_status()}))
+                chat = current_chat()
+            self._send(200, json.dumps({
+                "reply": reply, "trace": trace, "body": F.body_status(),
+                "chat": {"id": chat["id"], "title": chat.get("title") or "New chat"},
+            }))
         elif route == "/api/speak":
             text = (data.get("text") or "").strip()
             voice = data.get("voice")
@@ -300,8 +368,77 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, audio, mime)
         elif route == "/api/reset":
             with _lock:
-                reset()
-            self._send(200, json.dumps({"ok": True}))
+                chat = reset()
+            self._send(200, json.dumps({"ok": True, "chat": {"id": chat["id"],
+                                                             "title": chat.get("title")}}))
+        elif route == "/api/chats/new":
+            with _lock:
+                chat = open_chat(None)
+            self._send(200, json.dumps({"chat": chat}))
+        elif route == "/api/chats/open":
+            cid = (data.get("id") or "").strip()
+            with _lock:
+                chat = open_chat(cid)
+            self._send(200, json.dumps({"chat": chat}))
+        elif route == "/api/chats/delete":
+            cid = (data.get("id") or "").strip()
+            ok = F.delete_chat(cid)
+            if cid and cid == STATE.get("chat_id"):
+                with _lock:
+                    open_chat(None)
+            self._send(200, json.dumps({"ok": ok}))
+        elif route == "/api/chats/rename":
+            chat = F.rename_chat((data.get("id") or "").strip(), data.get("title") or "")
+            self._send(200, json.dumps({"chat": chat}))
+        elif route == "/api/study/start":
+            path = (data.get("path") or "").strip()
+            subject, msg = F.study_start(path)
+            if subject:
+                with _lock:
+                    F.state["study"] = {"slug": subject["slug"], "current": 0, "mode": "learn"}
+                    F.state["study_subject"] = subject["slug"]
+            self._send(200, json.dumps({
+                "ok": bool(subject), "message": msg,
+                "status": F.study_status(F.state.get("study")),
+            }))
+        elif route == "/api/study/open":
+            slug = (data.get("slug") or "").strip()
+            subject = F.study_load(slug)
+            if not subject:
+                matches = [r for r in F.study_list()
+                           if r["slug"].startswith(slug) or slug.lower() in r["title"].lower()]
+                subject = F.study_load(matches[0]["slug"]) if matches else None
+            if subject:
+                with _lock:
+                    F.state["study"] = {"slug": subject["slug"], "current": 0, "mode": "learn"}
+                    F.state["study_subject"] = subject["slug"]
+            self._send(200, json.dumps({
+                "ok": bool(subject),
+                "message": f"Opened {subject['title']}" if subject else f"No subject '{slug}'.",
+                "status": F.study_status(F.state.get("study")),
+            }))
+        elif route == "/api/study/next":
+            with _lock:
+                msg = F.study_next(F.state.get("study"))
+            self._send(200, json.dumps({"message": msg,
+                                        "status": F.study_status(F.state.get("study"))}))
+        elif route == "/api/study/review":
+            with _lock:
+                msg = F.study_review(F.state.get("study"))
+            self._send(200, json.dumps({"message": msg,
+                                        "status": F.study_status(F.state.get("study"))}))
+        elif route == "/api/study/grade":
+            with _lock:
+                msg = F.study_grade_current(F.state.get("study"),
+                                            data.get("result") or "partial",
+                                            data.get("note") or "")
+            self._send(200, json.dumps({"message": msg,
+                                        "status": F.study_status(F.state.get("study"))}))
+        elif route == "/api/study/off":
+            with _lock:
+                F.state["study"] = None
+                F.state["study_subject"] = None
+            self._send(200, json.dumps({"ok": True, "status": "Study mode off."}))
         else:
             self._send(404, "not found", "text/plain; charset=utf-8")
 
@@ -311,6 +448,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     F.read_memory()
+    open_fresh_chat()
     url = f"http://{HOST}:{PORT}/"
     print(f"{F.NAME} orb UI: {url}")
     print(f"Model {F.state['model']} | ctx {F.state['ctx']} | 'Ctrl+C' to stop")
