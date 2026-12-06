@@ -61,6 +61,7 @@ def request_ok(method, path, headers):
     return True, ""
 
 _lock = threading.Lock()
+F.state["ui"] = True
 STATE = {"chat_id": None, "messages": [], "summary": "",
          "last_seen": time.time(), "model_loaded": False, "unload_at": None}
 # Keep the model resident while the page is in use, then release the GPU.
@@ -231,6 +232,7 @@ def run_turn(user_text, on_delta=None):
     """
     # Work on a copy so a failed turn never leaves a half-written conversation behind.
     # Compact first: the browser UI otherwise grows until the context overflows (F-2).
+    F.state["tainted"] = False
     msgs, summary = F.compact_with(list(STATE["messages"]), STATE.get("summary", ""))
     msgs.append({"role": "user", "content": user_text})
     trace, final_text, seen = [], "", {}

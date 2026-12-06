@@ -123,6 +123,16 @@ def test_reap_forgets_a_grace_when_nothing_is_loaded(server, monkeypatch):
     assert server.STATE["unload_at"] is None
 
 
+def test_run_turn_clears_the_previous_taint(server, monkeypatch):
+    monkeypatch.setattr(server.F, "chat_stream", lambda **kw: iter([_Chunk()]))
+    monkeypatch.setitem(server.F.state, "tainted", True)
+    server.open_chat(None)
+
+    server.run_turn("hi")
+
+    assert server.F.state["tainted"] is False
+
+
 def test_open_chat_resumes_messages_and_summary(server):
     first = server.F.new_chat()
     server.F.append_message(first, "user", "remember the plan")
