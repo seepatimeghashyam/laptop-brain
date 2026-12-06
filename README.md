@@ -204,6 +204,14 @@ turn started streaming at **0.44 s**.
 works). `FRIDAY_WEB_BUDGET` and `FRIDAY_WEB_TTL` change the time budget and the
 5-minute result cache.
 
+**No repeated answers.** If a reply is a near-copy of her previous one, or is
+only a plan ("let me check…") with no tool call, she retries once with a
+correction note and shows only the fresh answer. When you answer a promise with
+"yes, do it" or "continue", she runs the promised tool instead of describing it
+again. Measured live: a described `Get-Volume` check followed by "yes, do it"
+ran the command and reported 19.7 GB free on C:; five unrelated questions in one
+chat produced five distinct replies and zero consecutive duplicates.
+
 **Study mode.** Point her at a file or a folder (`.pdf`, `.docx`, `.pptx`,
 `.txt`, `.md`, `.rst`, `.py`, `.csv`, `.json`, `.html`). She extracts the text,
 splits it into concept-sized chunks, and teaches **one concept per turn**:
@@ -289,9 +297,9 @@ gating, UI token/origin checks, auto-commit refusal, history budgeting, path
 parsing with spaces, study chunking and the review ladder, chat create/resume/
 rename/delete, memory add/dedupe/forget/migration/retrieval, FRIDAY's
 placeholder guard/compaction, web result parsing and relevance filtering,
-automatic search cleanup/budget, the UI chat layer, token streaming, idle
-unload, and TTS engine selection. CI is configured to run it on Windows and
-Linux (see `.github/workflows/ci.yml`).
+automatic search cleanup/budget, the repeated/plan-only reply guards, the UI
+chat layer, token streaming, idle unload, and TTS engine selection. CI is
+configured to run it on Windows and Linux (see `.github/workflows/ci.yml`).
 
 ---
 

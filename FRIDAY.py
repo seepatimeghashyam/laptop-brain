@@ -920,6 +920,61 @@ _TOOL_START = re.compile(r'\{\s*"name"\s*:|<tool_call>|<tool_response>|`{3}(?:js
                          r'`{3}[a-zA-Z]*\s*(?:' + _NAME_RX + r')\b')
 
 
+# ---------------------------------------------------------------- repetition guards
+_CONTINUE_RX = re.compile(
+    r"^(?:ok(?:ay)?[,\s]+)?(?:continue|go on|keep going|go ahead|proceed|"
+    r"(?:yes[,\s]+)?do (?:it|that)|yes)[.!]*$", re.I)
+_ACTION_RX = re.compile(
+    r"\b(?:scan|check|look|read|open|search|dig|explore|run|list|examine|inspect|"
+    r"find|gather|pull|fetch|browse)\b", re.I)
+_PROMISE_RX = re.compile(
+    r"\b(?:i(?:'ll| will| am going to|'m going to)|let me|let's|i can)\b"
+    r"[^.!?\n]{0,80}" + _ACTION_RX.pattern, re.I)
+_WORD_RX = re.compile(r"[a-z0-9]+")
+
+
+def is_continuation(text):
+    """True for a bare 'continue / yes, do it / go ahead' approval."""
+    return bool(_CONTINUE_RX.fullmatch(" ".join(str(text or "").split())))
+
+
+def promises_action(text):
+    """A sentence that says a tool will be used, e.g. 'I'll scan those folders.'"""
+    text = " ".join(str(text or "").split())
+    return bool(text and "?" not in text and _PROMISE_RX.search(text))
+
+
+def is_plan_only(text):
+    """A short reply that plans an action instead of doing it or answering."""
+    text = " ".join(str(text or "").split())
+    if not text or len(text) > 260 or "?" in text:
+        return False
+    # Replies that already carry results (numbers, command output) are answers.
+    if any(ch.isdigit() for ch in text):
+        return False
+    head = re.match(r"^(?:alright|okay|ok|sure|got it|let me|let's|i'll|i will)\b", text, re.I)
+    return bool(head and _ACTION_RX.search(text))
+
+
+def _words(text):
+    return set(_WORD_RX.findall(str(text or "").lower()))
+
+
+def similar_reply(a, b, threshold=0.85):
+    """True when two replies are effectively the same paragraph."""
+    wa, wb = _words(a), _words(b)
+    if not wa or not wb:
+        return False
+    return len(wa & wb) / len(wa | wb) >= threshold
+
+
+def last_assistant_text(messages):
+    for m in reversed(messages or []):
+        if m.get("role") == "assistant" and (m.get("content") or "").strip():
+            return m["content"]
+    return ""
+
+
 class LivePrinter:
     """Streams text onward, hiding JSON tool calls and fenced command-style calls."""
 
@@ -1968,9 +2023,11 @@ def compact(messages):
 
 
 # ---------------------------------------------------------------- model calls
-def stream_reply(messages):
-    full = ([{"role": "system", "content": system_prompt()}]
-            + messages + [context_message(messages, state.get("study"), state["summary"])])
+def stream_reply(messages, extra=""):
+    ctx = context_message(messages, state.get("study"), state["summary"])
+    if extra:
+        ctx = {"role": "system", "content": ctx["content"] + "\n\n" + extra}
+    full = [{"role": "system", "content": system_prompt()}] + messages + [ctx]
     for attempt in range(2):
         text, native, printer, thought = "", [], LivePrinter(), False
         try:
@@ -2142,24 +2199,43 @@ def main():
             handle_slash(user_text)
             continue
 
+        prior_answer = last_assistant_text(messages)
         messages.append({"role": "user", "content": user_text})
         state["tainted"] = False
         state["study_subject"] = (state.get("study") or {}).get("slug")
         if AUTO_WEB and needs_web(user_text):
             print("(searching the web...) ", end="", flush=True)
         auto_web_context(user_text)
+        nudges = []
+        if is_continuation(user_text) and promises_action(prior_answer):
+            nudges.append("[PROGRESS] The user approved the action you promised last turn. "
+                          "Call the tool now instead of describing the plan again.")
+        nudged_repeat = nudged_plan = 0
         try:
             seen = Counter()
             print(f"\n{NAME}: ", end="", flush=True)
             final_text = ""
             for _ in range(MAX_TOOL_ROUNDS):
-                text, native = stream_reply(messages)
+                text, native = stream_reply(messages, "\n".join(nudges))
                 calls = [(tc.function.name, norm_args(tc.function.arguments)) for tc in native]
                 clean = text
                 if not calls:
                     calls, clean = extract_tool_calls(text)
                 clean = re.sub(r"<tool_response>.*?(?:</tool_response>|$)", "", clean, flags=re.DOTALL).strip()
-                entry = {"role": "assistant", "content": clean}
+                if not calls:
+                    if is_plan_only(clean) and nudged_plan < 1:
+                        nudged_plan += 1
+                        nudges.append("[PROGRESS] You described an action but did not call a tool. "
+                                      "Do it now, or answer with what you already have. Do not repeat the plan.")
+                        print("\n(doing it...)", end="", flush=True)
+                        continue
+                    if similar_reply(clean, prior_answer) and nudged_repeat < 1:
+                        nudged_repeat += 1
+                        nudges.append("[PROGRESS] That repeats your previous reply. The user asked something "
+                                      "new: answer it in fresh words and do not reuse that paragraph.")
+                        print("\n(fresh answer...)", end="", flush=True)
+                        continue
+                entry = {"role": "assistant", "content": "" if calls else clean}
                 if calls:
                     entry["tool_calls"] = [{"function": {"name": n, "arguments": a}} for n, a in calls]
                 messages.append(entry)
@@ -2170,8 +2246,8 @@ def main():
                     sig = (name, json.dumps(args, sort_keys=True, default=str))
                     seen[sig] += 1
                     print(f"\n  [{name}]", flush=True)
-                    if seen[sig] > 2:
-                        result = "You already ran this exact call twice. Stop repeating it and answer the user with what you have."
+                    if seen[sig] >= 2:
+                        result = "You already ran that exact call. Use the result above and try something different."
                     else:
                         result = call_tool(name, args)
                     first = next((ln for ln in result.splitlines() if ln.strip()), "")

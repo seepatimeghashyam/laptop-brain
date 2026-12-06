@@ -801,7 +801,8 @@ async function send(text) {
     });
     if (raf) { cancelAnimationFrame(raf); flush(); }
     b.classList.remove('typing');
-    if (!b.textContent.trim()) b.textContent = d.reply || '(no answer)';
+    // The server may discard a repeated draft and retry; trust its final text.
+    b.textContent = d.reply || b.textContent || '(no answer)';
     if (d.trace && d.trace.length) {
       const tr = document.createElement('div');
       tr.className = 'trace';

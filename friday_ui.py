@@ -238,9 +238,15 @@ def run_turn(user_text, on_delta=None, on_status=None):
         on_status("searching the web...")
     F.auto_web_context(user_text)
     msgs, summary = F.compact_with(list(STATE["messages"]), STATE.get("summary", ""))
+    prior_answer = F.last_assistant_text(msgs)
     msgs.append({"role": "user", "content": user_text})
     trace, final_text, seen = [], "", {}
     streamed = [False]
+    nudges = []
+    if F.is_continuation(user_text) and F.promises_action(prior_answer):
+        nudges.append("[PROGRESS] The user approved the action you promised last turn. "
+                      "Call the tool now instead of describing the plan again.")
+    nudged_repeat = nudged_plan = 0
 
     def push(chunk):
         if on_delta and chunk:
@@ -252,10 +258,13 @@ def run_turn(user_text, on_delta=None, on_status=None):
             on_delta("\n\n")
         parts, native = [], []
         printer = F.LivePrinter(emit=push) if on_delta else None
+        ctx = F.context_message(msgs, F.state.get("study"), summary)
+        if nudges:
+            ctx = {"role": "system", "content": ctx["content"] + "\n\n" + "\n".join(nudges)}
         for chunk in F.chat_stream(
             model=F.state["model"],
             messages=([{"role": "system", "content": F.system_prompt()}]
-                      + msgs + [F.context_message(msgs, F.state.get("study"), summary)]),
+                      + msgs + [ctx]),
             tools=F.TOOLS, keep_alive=ACTIVE_KEEP_ALIVE,
             options={"num_ctx": F.state["ctx"], "temperature": F.TEMPERATURE},
         ):
@@ -278,7 +287,18 @@ def run_turn(user_text, on_delta=None, on_status=None):
         calls = [(tc.function.name, F.norm_args(tc.function.arguments)) for tc in native]
         if not calls:
             calls, text = F.extract_tool_calls(text)
-        entry = {"role": "assistant", "content": text}
+        if not calls:
+            if F.is_plan_only(text) and nudged_plan < 1:
+                nudged_plan += 1
+                nudges.append("[PROGRESS] You described an action but did not call a tool. "
+                              "Do it now, or answer with what you already have. Do not repeat the plan.")
+                continue
+            if F.similar_reply(text, prior_answer) and nudged_repeat < 1:
+                nudged_repeat += 1
+                nudges.append("[PROGRESS] That repeats your previous reply. The user asked something "
+                              "new: answer it in fresh words and do not reuse that paragraph.")
+                continue
+        entry = {"role": "assistant", "content": "" if calls else text}
         if calls:
             entry["tool_calls"] = [{"function": {"name": n, "arguments": a}} for n, a in calls]
         msgs.append(entry)
@@ -288,8 +308,8 @@ def run_turn(user_text, on_delta=None, on_status=None):
         for name, args in calls:
             sig = (name, json.dumps(args, sort_keys=True, default=str))
             seen[sig] = seen.get(sig, 0) + 1
-            if seen[sig] > 2:
-                result = "You already ran that twice. Stop repeating it and answer with what you have."
+            if seen[sig] >= 2:
+                result = "You already ran that exact call. Use the result above and try something different."
             else:
                 result = F.call_tool(name, args)
             first = next((ln for ln in str(result).splitlines() if ln.strip()), "")
