@@ -74,7 +74,10 @@ pip install -r requirements.txt
 ```
 
 `pyttsx3` and `ddgs` are optional — everything works without them; `/speak`
-and richer web search just stay off.
+and richer web search just stay off. For a neural offline voice, install
+`sherpa-onnx` and point `FRIDAY_TTS_MODEL` / `FRIDAY_TTS_TOKENS` at a
+VITS/Piper voice; she probes at startup and falls back to the OS voice when
+that model is missing.
 
 ---
 
@@ -163,8 +166,12 @@ python FRIDAY.py
 
 **The orb** breathes when idle, swells with your microphone level, turns amber
 while thinking, and pulses while speaking. Push-to-talk with the mic button
-(Chrome/Edge), or just type. Replies are spoken with offline OS voices.
-`/chat` opens a chat-only page with a conversation rail.
+(Chrome/Edge), or just type. Replies stream into the bubble as the model writes
+them and are spoken with offline OS voices. `/chat` opens a chat-only page with
+a conversation rail.
+
+While you are chatting the model stays resident for 10 minutes; after five quiet
+minutes — or shortly after you close the tab — the GPU is released automatically.
 
 **Many conversations.** Every chat is saved as its own JSON file under
 `.jarvis/chats/` the moment it starts. The sidebar lists them newest first, and
@@ -197,7 +204,9 @@ you get a clear install hint.
 GPU 9% load, 238/6141 MiB VRAM, 55 C
 ```
 
-It sits at the **end** of the prompt so the stable prefix stays cacheable.
+It sits at the **end** of the prompt so the stable prefix stays cacheable; on
+this laptop the second turn of a chat reached its first token in 0.38s versus
+2.76s for the first.
 
 She is told to answer "how do you feel?" from those sensors and never invent a
 reading — which is what makes her feel like the machine rather than a chatbot
@@ -262,7 +271,8 @@ The suite covers line-ending/encoding round trips, binary detection, taint
 gating, UI token/origin checks, auto-commit refusal, history budgeting, path
 parsing with spaces, study chunking and the review ladder, chat create/resume/
 rename/delete, memory add/dedupe/forget/migration/retrieval, FRIDAY's
-placeholder guard/compaction, and the UI chat layer. CI is configured to run it
+placeholder guard/compaction, the UI chat layer, token streaming, idle unload,
+and TTS engine selection. CI is configured to run it
 on Windows and Linux (see `.github/workflows/ci.yml`).
 
 ---
@@ -290,8 +300,8 @@ Runtime files created on first run: `memory.md` (readable memory mirror),
 - Web search and page fetching are opt-in per request and go out through your
   normal network.
 - Browser speech **recognition** may use the browser vendor's service
-  (Chrome), and speech **synthesis** uses local OS voices. Type instead if you
-  want zero cloud.
+  (Chrome), and speech **synthesis** uses local OS voices or a local neural
+  model. Type instead if you want zero cloud.
 - Tools run with your full user permissions — this is a personal agent, not a
   sandbox. Review edits with `/diff`.
 
@@ -305,6 +315,7 @@ FRIDAY.py            companion agent (terminal)
 friday_ui.py         stdlib web server for the orb UI
 friday_ui.html       the orb + voice interface
 simple_chat.html     chat-only interface with a conversation rail
+tts_speak.py         TTS helper process (OS voice, or a neural model)
 persona.md           FRIDAY's editable character
 start_friday_ui.bat  Windows one-click launcher
 requirements.txt
