@@ -6,108 +6,204 @@
 <title>FRIDAY</title>
 <style>
 :root{
-  --bg1:#04060e; --bg2:#0a0f22; --fg:#e8eefc; --dim:#8b97b8;
-  --accent:#6ea8ff; --line:rgba(140,170,255,.16); --glass:rgba(14,20,38,.62);
-  --sidebar:min(420px,100vw);
+  --bg1:#03050d; --bg2:#080d1f; --fg:#e9efff; --dim:#8b97b8;
+  --accent:#6ea8ff; --accent2:#a06bff;
+  --line:rgba(140,170,255,.16); --glass:rgba(11,16,32,.66);
+  --sidebar:min(440px,100vw); --radius:16px;
 }
 *{box-sizing:border-box}
 html,body{height:100%; margin:0}
 body{
-  font-family:"Segoe UI",system-ui,-apple-system,sans-serif; color:var(--fg);
-  background:linear-gradient(160deg, var(--bg1), var(--bg2));
-  overflow:hidden;
+  font-family:"Segoe UI Variable Display","Segoe UI",system-ui,-apple-system,sans-serif;
+  color:var(--fg); background:var(--bg1); overflow:hidden;
+  -webkit-font-smoothing:antialiased;
 }
-body[data-state="listening"]{--accent:#22e3ff}
-body[data-state="thinking"]{--accent:#ffb86b}
-body[data-state="speaking"]{--accent:#c06bff}
+/* ambient aurora + grid */
+#backdrop{position:fixed; inset:-30%; z-index:0; pointer-events:none; opacity:.85;
+  background:
+    radial-gradient(38% 42% at 24% 28%, rgba(64,120,255,.30), transparent 62%),
+    radial-gradient(34% 38% at 74% 68%, rgba(160,84,255,.24), transparent 64%),
+    radial-gradient(28% 30% at 56% 18%, rgba(34,227,255,.14), transparent 60%);
+  filter:blur(28px); animation:drift 22s ease-in-out infinite alternate}
+@keyframes drift{
+  0%{transform:translate3d(-2%,-1%,0) scale(1)}
+  50%{transform:translate3d(2%,2%,0) scale(1.06)}
+  100%{transform:translate3d(-1%,3%,0) scale(1.03)}
+}
+body::after{content:""; position:fixed; inset:0; z-index:0; pointer-events:none; opacity:.20;
+  background-image:linear-gradient(rgba(120,160,255,.10) 1px, transparent 1px),
+                   linear-gradient(90deg, rgba(120,160,255,.10) 1px, transparent 1px);
+  background-size:52px 52px;
+  mask-image:radial-gradient(circle at 42% 50%, #000 0%, transparent 72%)}
+body[data-state="listening"]{--accent:#22e3ff; --accent2:#39a0ff}
+body[data-state="thinking"]{--accent:#ffb86b; --accent2:#ff7bd5}
+body[data-state="speaking"]{--accent:#c06bff; --accent2:#6ea8ff}
 
 /* ---------- orb page ---------- */
 #stage{position:fixed; left:0; top:0; right:var(--sidebar); bottom:0;
   display:flex; align-items:center; justify-content:center; z-index:1}
-#orb{display:block; filter:saturate(1.1)}
-#status{position:fixed; left:0; right:var(--sidebar); bottom:18%; text-align:center;
-  font-size:11px; letter-spacing:.30em; text-transform:uppercase; color:var(--accent);
-  opacity:.85; transition:color .3s; z-index:4; pointer-events:none}
+#orb{display:block; filter:saturate(1.1) drop-shadow(0 0 42px rgba(110,168,255,.20))}
+#status{position:fixed; left:0; right:var(--sidebar); bottom:17%; text-align:center;
+  font-size:11px; letter-spacing:.34em; text-transform:uppercase; color:var(--accent);
+  opacity:.9; transition:color .3s; z-index:4; pointer-events:none;
+  text-shadow:0 0 18px currentColor}
+#studyBadge{position:fixed; left:50%; transform:translateX(-50%); top:74px; z-index:6;
+  font-size:10px; letter-spacing:.22em; padding:5px 12px; border-radius:999px;
+  color:#9ff3ff; border:1px solid rgba(34,227,255,.42); background:rgba(34,227,255,.12);
+  box-shadow:0 0 24px rgba(34,227,255,.25); backdrop-filter:blur(8px); display:none}
+#studyBadge.show{display:block}
 
-/* ---------- chat sidebar (full height) ---------- */
+/* ---------- sidebar ---------- */
 #chatSidebar{position:fixed; right:0; top:0; bottom:0; width:var(--sidebar);
-  display:flex; flex-direction:column; background:var(--glass);
-  border-left:1px solid var(--line); backdrop-filter:blur(16px);
-  z-index:5; overflow:hidden}
-.chatHead{padding:16px 18px; border-bottom:1px solid var(--line);
-  display:flex; align-items:center; gap:10px}
+  display:flex; flex-direction:column; background:linear-gradient(180deg, rgba(10,15,30,.78), rgba(6,9,20,.86));
+  border-left:1px solid var(--line); backdrop-filter:blur(18px);
+  z-index:5; overflow:hidden; box-shadow:-24px 0 60px rgba(0,0,0,.35)}
+.chatHead{padding:14px 16px; border-bottom:1px solid var(--line);
+  display:flex; align-items:center; gap:8px; position:relative; z-index:2}
 .chatDot{width:8px; height:8px; border-radius:50%; background:var(--accent);
-  box-shadow:0 0 10px var(--accent)}
-.chatHead h2{margin:0; font-size:15px; letter-spacing:.1em; font-weight:600; flex:1}
-.chatHead button{width:34px; height:34px; border-radius:10px; cursor:pointer;
-  background:rgba(110,168,255,.10); border:1px solid var(--line); color:var(--fg);
-  font-size:14px}
-.chatHead button:hover{background:rgba(110,168,255,.18)}
-#log{flex:1; min-height:0; overflow-y:auto; padding:16px 18px 8px;
-  display:flex; flex-direction:column; gap:10px}
+  box-shadow:0 0 12px var(--accent); flex:0 0 auto; animation:pulse 2.6s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.45; transform:scale(.8)}}
+.chatHead h2{margin:0; font-size:14px; letter-spacing:.14em; font-weight:600; flex:1;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.iconBtn{width:34px; height:34px; border-radius:10px; cursor:pointer; flex:0 0 auto;
+  background:rgba(110,168,255,.08); border:1px solid var(--line); color:var(--fg);
+  font-size:15px; display:grid; place-items:center; transition:background .2s, transform .12s}
+.iconBtn:hover{background:rgba(110,168,255,.20)}
+.iconBtn:active{transform:scale(.92)}
+#log{flex:1; min-height:0; overflow-y:auto; padding:16px 16px 8px;
+  display:flex; flex-direction:column; gap:10px; scroll-behavior:smooth}
 #log::-webkit-scrollbar{width:8px}
 #log::-webkit-scrollbar-thumb{background:rgba(140,170,255,.18); border-radius:8px}
-.msg{display:flex}
+.msg{display:flex; animation:rise .28s ease both}
+@keyframes rise{from{opacity:0; transform:translateY(6px)} to{opacity:1; transform:none}}
 .msg.user{justify-content:flex-end}
 .msg.bot{justify-content:flex-start}
-.bubble{max-width:82%; padding:10px 14px; border-radius:14px; font-size:14.5px;
-  line-height:1.45; white-space:pre-wrap; word-wrap:break-word}
-.msg.bot .bubble{background:rgba(110,168,255,.10); border:1px solid rgba(110,168,255,.18);
-  border-bottom-right-radius:5px}
+.bubble{max-width:84%; padding:10px 14px; border-radius:15px; font-size:14.5px;
+  line-height:1.5; white-space:pre-wrap; word-wrap:break-word}
+.msg.bot .bubble{background:rgba(110,168,255,.09); border:1px solid rgba(110,168,255,.18);
+  border-bottom-right-radius:5px; box-shadow:0 6px 22px rgba(0,0,0,.14)}
 .msg.user .bubble{background:linear-gradient(135deg,#2a4bd6,#6b3fd6);
-  border-bottom-left-radius:5px}
+  border-bottom-left-radius:5px; box-shadow:0 6px 22px rgba(60,80,220,.22)}
 .bubble.typing{color:var(--dim); letter-spacing:.2em}
 .trace{margin-top:6px; font-size:11px; color:var(--dim);
   font-family:ui-monospace,Consolas,monospace; opacity:.8; max-width:90%}
-#composer{display:flex; flex-direction:column; gap:8px; padding:10px 14px;
-  border-top:1px solid var(--line); background:rgba(6,10,22,.35)}
+#composer{display:flex; flex-direction:column; gap:8px; padding:10px 12px 12px;
+  border-top:1px solid var(--line); background:rgba(5,9,20,.46)}
 .composerRow{display:flex; align-items:center; gap:8px}
-.composerRow.tools{justify-content:flex-end}
-#inp{flex:1; min-width:0; background:transparent; border:none; outline:none;
-  color:var(--fg); font-size:15px; padding:10px 6px}
+.composerRow.tools{justify-content:flex-end; flex-wrap:wrap}
+#inp{flex:1; min-width:0; background:rgba(255,255,255,.03); border:1px solid transparent;
+  border-radius:12px; outline:none; color:var(--fg); font-size:15px; padding:11px 12px;
+  transition:border-color .2s, background .2s}
+#inp:focus{border-color:rgba(110,168,255,.45); background:rgba(110,168,255,.06)}
 #inp::placeholder{color:#66739a}
-button{display:grid; place-items:center; width:42px; height:42px; border-radius:12px;
-  cursor:pointer; background:rgba(110,168,255,.10); border:1px solid var(--line);
+button{font-family:inherit}
+.composerRow button{display:grid; place-items:center; width:42px; height:42px; border-radius:12px;
+  cursor:pointer; background:rgba(110,168,255,.09); border:1px solid var(--line);
   color:var(--fg); font-size:17px; transition:transform .12s, background .2s, border-color .2s}
-button:hover{background:rgba(110,168,255,.18)}
-button:active{transform:scale(.94)}
-button.on{background:rgba(34,227,255,.18); border-color:rgba(34,227,255,.5); color:#9ff3ff}
-button:disabled{opacity:.4; cursor:default}
+.composerRow button:hover{background:rgba(110,168,255,.18)}
+.composerRow button:active{transform:scale(.94)}
+.composerRow button.on{background:rgba(34,227,255,.16); border-color:rgba(34,227,255,.5); color:#9ff3ff}
+.composerRow button:disabled{opacity:.4; cursor:default}
 #send{background:linear-gradient(135deg,#2a4bd6,#6b3fd6); border-color:transparent}
-#voiceSel{width:auto; max-width:160px; padding:0 6px; font-size:12px; text-transform:none;
-  letter-spacing:normal; background:rgba(110,168,255,.10); border:1px solid var(--line);
-  color:var(--fg); border-radius:10px; height:42px}
+#voiceSel{width:auto; max-width:150px; padding:0 8px; font-size:12px;
+  background:rgba(110,168,255,.09); border:1px solid var(--line);
+  color:var(--fg); border-radius:10px; height:42px; outline:none}
 #voiceSel option{background:var(--bg1)}
 .hint{position:fixed; left:calc((100vw - var(--sidebar)) / 2); transform:translateX(-50%);
   bottom:8px; font-size:10.5px; color:#5b6788; z-index:7; letter-spacing:.03em;
   pointer-events:none; white-space:nowrap}
-#openChat{position:fixed; right:18px; bottom:18px; z-index:6; width:48px; height:48px;
-  border-radius:50%; display:none; box-shadow:0 8px 30px rgba(0,0,0,.45)}
+#openChat{position:fixed; right:18px; bottom:18px; z-index:6; width:50px; height:50px;
+  border-radius:50%; display:none; box-shadow:0 10px 34px rgba(0,0,0,.5)}
 
-/* ---------- header (orb page top bar) ---------- */
+/* ---------- header ---------- */
 header{position:fixed; left:0; top:0; right:var(--sidebar); display:flex;
   align-items:flex-start; justify-content:space-between; padding:16px 22px;
   z-index:5; pointer-events:none}
 .brand{pointer-events:auto}
-.brand h1{margin:0; font-size:17px; letter-spacing:.32em; font-weight:600}
-.brand .sub{margin-top:3px; font-size:11px; color:var(--dim); letter-spacing:.04em}
+.brand h1{margin:0; font-size:17px; letter-spacing:.34em; font-weight:600;
+  background:linear-gradient(95deg,#eaf1ff,#7fb2ff 55%,#b98cff);
+  -webkit-background-clip:text; background-clip:text; color:transparent}
+.brand .sub{margin-top:3px; font-size:11px; color:var(--dim); letter-spacing:.05em}
 .chip{pointer-events:auto; font-size:11px; color:var(--dim); background:var(--glass);
-  border:1px solid var(--line); border-radius:999px; padding:6px 10px;
-  backdrop-filter:blur(8px); max-width:34vw; text-align:right; line-height:1.3}
+  border:1px solid var(--line); border-radius:999px; padding:6px 11px;
+  backdrop-filter:blur(8px); max-width:36vw; text-align:right; line-height:1.35;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+
+/* ---------- slide panels (chats / study) ---------- */
+.panel{position:absolute; inset:0; z-index:9; display:flex; flex-direction:column;
+  background:linear-gradient(180deg, rgba(8,12,26,.985), rgba(5,8,18,.99));
+  backdrop-filter:blur(20px); transform:translateX(104%);
+  transition:transform .34s cubic-bezier(.22,.8,.22,1)}
+.panel.open{transform:translateX(0)}
+.panelHead{flex:0 0 auto; display:flex; align-items:center; gap:8px; padding:14px 16px;
+  border-bottom:1px solid var(--line)}
+.panelHead h3{margin:0; font-size:13px; letter-spacing:.16em; text-transform:uppercase;
+  color:var(--dim); flex:1}
+.panelBody{flex:1; min-height:0; overflow-y:auto; padding:14px 14px 20px}
+.panelBody::-webkit-scrollbar{width:8px}
+.panelBody::-webkit-scrollbar-thumb{background:rgba(140,170,255,.18); border-radius:8px}
+.newWide{display:flex; align-items:center; justify-content:center; gap:8px; width:100%;
+  padding:11px; border-radius:12px; cursor:pointer; font-size:13.5px; color:var(--fg);
+  background:linear-gradient(135deg, rgba(42,75,214,.55), rgba(107,63,214,.55));
+  border:1px solid rgba(140,170,255,.28); margin-bottom:12px; transition:filter .2s}
+.newWide:hover{filter:brightness(1.18)}
+.chatItem{position:relative; display:flex; align-items:center; gap:10px; padding:11px 12px;
+  border-radius:12px; cursor:pointer; border:1px solid transparent; margin-bottom:6px;
+  background:rgba(110,168,255,.045); transition:background .18s, border-color .18s}
+.chatItem:hover{background:rgba(110,168,255,.12)}
+.chatItem.active{background:rgba(110,168,255,.16); border-color:rgba(110,168,255,.36)}
+.chatItem .meta{flex:1; min-width:0}
+.chatItem .t{font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.chatItem .s{font-size:10.5px; color:var(--dim); margin-top:3px; letter-spacing:.02em}
+.chatItem .acts{display:flex; gap:4px; opacity:0; transition:opacity .16s}
+.chatItem:hover .acts, .chatItem.active .acts{opacity:1}
+.miniBtn{width:26px; height:26px; border-radius:8px; display:grid; place-items:center;
+  cursor:pointer; background:rgba(255,255,255,.04); border:1px solid var(--line);
+  color:var(--dim); font-size:12px}
+.miniBtn:hover{color:var(--fg); background:rgba(110,168,255,.18)}
+.empty{font-size:12.5px; color:var(--dim); text-align:center; padding:28px 10px; line-height:1.6}
+
+/* study panel */
+.fieldLabel{display:block; font-size:10.5px; letter-spacing:.16em; text-transform:uppercase;
+  color:var(--dim); margin:4px 0 7px}
+#studyPath{width:100%; padding:11px 12px; border-radius:11px; outline:none; font-size:13px;
+  color:var(--fg); background:rgba(255,255,255,.04); border:1px solid var(--line);
+  margin-bottom:9px}
+#studyPath:focus{border-color:rgba(34,227,255,.45)}
+.studyStatus{font-size:12.5px; line-height:1.6; color:#c5d3f5; white-space:pre-wrap;
+  background:rgba(34,227,255,.06); border:1px solid rgba(34,227,255,.16);
+  border-radius:12px; padding:11px 12px; margin:12px 0}
+.gradeGrid{display:grid; grid-template-columns:repeat(3,1fr); gap:7px; margin:10px 0}
+.gradeGrid button{padding:9px 6px; border-radius:10px; cursor:pointer; font-size:12px;
+  color:var(--fg); background:rgba(110,168,255,.10); border:1px solid var(--line)}
+.gradeGrid button[data-grade="correct"]{background:rgba(48,220,150,.12); border-color:rgba(48,220,150,.34)}
+.gradeGrid button[data-grade="partial"]{background:rgba(255,184,107,.12); border-color:rgba(255,184,107,.34)}
+.gradeGrid button[data-grade="missed"]{background:rgba(255,90,120,.12); border-color:rgba(255,90,120,.34)}
+.gradeGrid button:hover{filter:brightness(1.22)}
+.rowBtns{display:flex; gap:7px; flex-wrap:wrap; margin:8px 0 16px}
+.rowBtns button{padding:8px 12px; border-radius:10px; cursor:pointer; font-size:12px;
+  color:var(--fg); background:rgba(110,168,255,.10); border:1px solid var(--line)}
+.rowBtns button:hover{background:rgba(110,168,255,.20)}
+.subject{display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:11px;
+  cursor:pointer; margin-bottom:6px; background:rgba(110,168,255,.045);
+  border:1px solid transparent}
+.subject:hover{background:rgba(110,168,255,.12); border-color:rgba(110,168,255,.24)}
+.subject .n{font-size:13px}
+.subject .c{font-size:10.5px; color:var(--dim)}
 
 @media (max-width:760px){
   :root{--sidebar:100vw}
   #stage,#status,header{right:0}
   .chip{display:none}
   .hint{left:50%}
+  header{padding:14px 16px}
 }
-body.chat-hidden #stage,
-body.chat-hidden #status,
-body.chat-hidden header{right:0}
+body.chat-hidden #stage, body.chat-hidden #status, body.chat-hidden header{right:0}
 body.chat-hidden .hint{left:50%}
 </style>
 </head>
 <body data-state="idle">
+<div id="backdrop"></div>
 
 <header>
   <div class="brand">
@@ -119,12 +215,15 @@ body.chat-hidden .hint{left:50%}
 
 <div id="stage"><canvas id="orb"></canvas></div>
 <div id="status">idle</div>
+<div id="studyBadge">◈ STUDY MODE</div>
 
 <div id="chatSidebar">
   <div class="chatHead">
     <div class="chatDot"></div>
-    <h2>FRIDAY</h2>
-    <button id="closeChat" title="hide chat">✕</button>
+    <h2 id="chatTitle">FRIDAY</h2>
+    <button class="iconBtn" id="btnChats" title="conversations">☰</button>
+    <button class="iconBtn" id="btnNew" title="new chat">＋</button>
+    <button class="iconBtn" id="closeChat" title="hide chat">✕</button>
   </div>
   <div id="log"></div>
   <div id="composer">
@@ -134,12 +233,55 @@ body.chat-hidden .hint{left:50%}
       <button id="send" title="send">➤</button>
     </div>
     <div class="composerRow tools">
+      <button id="btnStudy" title="study mode">🎓</button>
       <select id="voiceSel" title="voice"></select>
       <button id="mute" class="on" title="voice on/off">🔊</button>
-      <button id="reset" title="clear conversation">⟳</button>
+      <button id="reset" title="start a fresh chat">⟳</button>
+    </div>
+  </div>
+
+  <!-- conversations panel -->
+  <div class="panel" id="chatsPanel">
+    <div class="panelHead">
+      <button class="iconBtn" id="chatsBack" title="back">←</button>
+      <h3>Conversations</h3>
+      <button class="iconBtn" id="newChatTop" title="new chat">＋</button>
+    </div>
+    <div class="panelBody">
+      <button class="newWide" id="newChatWide">＋ &nbsp;New conversation</button>
+      <div id="chatList"></div>
+    </div>
+  </div>
+
+  <!-- study panel -->
+  <div class="panel" id="studyPanel">
+    <div class="panelHead">
+      <button class="iconBtn" id="studyBack" title="back">←</button>
+      <h3>Study mode</h3>
+      <button class="iconBtn" id="studyOffTop" title="end study">⏹</button>
+    </div>
+    <div class="panelBody">
+      <label class="fieldLabel" for="studyPath">Folder or file to learn</label>
+      <input id="studyPath" placeholder="C:\Users\you\notes.pdf  or  a folder" />
+      <button class="newWide" id="studyStart">◈ &nbsp;Build study set</button>
+      <div class="studyStatus" id="studyStatus">No active subject.</div>
+      <div class="fieldLabel">Grade your answer</div>
+      <div class="gradeGrid">
+        <button data-grade="correct">✓ Correct</button>
+        <button data-grade="partial">≈ Partial</button>
+        <button data-grade="missed">✕ Missed</button>
+      </div>
+      <div class="rowBtns">
+        <button data-study="next">Next concept →</button>
+        <button data-study="review">Review due</button>
+        <button data-study="resume">Teach me</button>
+      </div>
+      <div class="fieldLabel">Saved subjects</div>
+      <div id="subjectList"></div>
     </div>
   </div>
 </div>
+
 <button id="openChat" title="open chat">💬</button>
 <audio id="tts" preload="none" style="display:none"></audio>
 <div class="hint">Enter to send · 🎙 to talk (browser mic needs internet) · replies spoken offline</div>
@@ -148,12 +290,16 @@ body.chat-hidden .hint{left:50%}
 const $ = (id) => document.getElementById(id);
 const FRIDAY_TOKEN = window.FRIDAY_TOKEN || '';
 const authHeaders = (extra) => Object.assign({'X-FRIDAY-Token': FRIDAY_TOKEN}, extra || {});
+const jsonHeaders = () => authHeaders({'Content-Type': 'application/json'});
+const post = (path, body) => fetch(path, {
+  method: 'POST', headers: jsonHeaders(), body: JSON.stringify(body || {})
+}).then(r => r.json());
 
 /* ---------- shared state ---------- */
 let uiState = 'idle', amp = 0, t = 0, DPR = 1, W = 0, H = 0;
-let speaking = false, busy = false;
+let speaking = false, busy = false, chatId = null, studyActive = null;
 const PALETTE = {
-  idle:      ['#5b8cff', '#7b5cff'],
+  idle:      ['#5b8cff', '#8b5cff'],
   listening: ['#22e3ff', '#39a0ff'],
   thinking:  ['#ffb86b', '#ff7bd5'],
   speaking:  ['#c06bff', '#6ea8ff'],
@@ -171,9 +317,9 @@ function hexA(hex, a) {
 const canvas = $('orb'), ctx = canvas.getContext('2d');
 function resizeOrb() {
   const stage = $('stage');
-  const size = Math.max(200, Math.min(430,
-    Math.min(stage.clientWidth || window.innerWidth, stage.clientHeight || window.innerHeight) * 0.78));
-  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  const size = Math.max(200, Math.min(440,
+    Math.min(stage.clientWidth || innerWidth, stage.clientHeight || innerHeight) * 0.78));
+  DPR = Math.min(devicePixelRatio || 1, 2);
   canvas.style.width = size + 'px';
   canvas.style.height = size + 'px';
   canvas.width = Math.round(size * DPR);
@@ -216,43 +362,80 @@ function targetAmp() {
   if (uiState === 'thinking') return 0.28 + 0.08 * Math.sin(t * 3);
   return 0.15 + 0.06 * Math.sin(t * 1.25);
 }
+const particles = Array.from({length: 26}, () => ({
+  a: Math.random() * Math.PI * 2,
+  r: 0.56 + Math.random() * 0.40,
+  s: 0.15 + Math.random() * 0.5,
+  z: 0.4 + Math.random() * 0.6,
+}));
 function draw() {
-  t += 0.016;
-  const target = targetAmp();
-  amp += (target - amp) * 0.14;
-  const [c1, c2] = colors();
-  const R = Math.min(W, H) / 2;
-  ctx.clearRect(0, 0, W, H);
-  ctx.save();
-  ctx.translate(W / 2, H / 2);
-  ctx.globalCompositeOperation = 'lighter';
-  const glow = ctx.createRadialGradient(0, 0, R * 0.05, 0, 0, R * 0.98);
-  glow.addColorStop(0, hexA(c1, 0.50 + amp * 0.35));
-  glow.addColorStop(0.45, hexA(c2, 0.26 + amp * 0.22));
-  glow.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = glow;
-  ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
-  for (let k = 0; k < 3; k++) {
-    const rr = R * (0.50 + k * 0.13) * (1 + amp * 0.10);
+  if (!document.hidden) {
+    t += 0.016;
+    const target = targetAmp();
+    amp += (target - amp) * 0.14;
+    const [c1, c2] = colors();
+    const R = Math.min(W, H) / 2;
+    ctx.clearRect(0, 0, W, H);
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.globalCompositeOperation = 'lighter';
+
+    // soft aura
+    const glow = ctx.createRadialGradient(0, 0, R * 0.04, 0, 0, R * 0.98);
+    glow.addColorStop(0, hexA(c1, 0.46 + amp * 0.34));
+    glow.addColorStop(0.45, hexA(c2, 0.22 + amp * 0.22));
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
+
+    // orbiting particles
+    for (const p of particles) {
+      p.a += 0.0022 * p.s;
+      const pr = R * p.r * (1 + amp * 0.08);
+      const x = Math.cos(p.a) * pr, y = Math.sin(p.a) * pr * 0.94;
+      ctx.beginPath();
+      ctx.fillStyle = hexA(p.a % 2 < 1 ? c1 : c2, 0.24 + amp * 0.45 * p.z);
+      ctx.arc(x, y, (1.1 + p.z * 1.5) * DPR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // concentric arcs
+    for (let k = 0; k < 3; k++) {
+      const rr = R * (0.50 + k * 0.13) * (1 + amp * 0.10);
+      ctx.beginPath();
+      ctx.strokeStyle = hexA(k % 2 ? c1 : c2, 0.34 - k * 0.08);
+      ctx.lineWidth = (2.4 - k * 0.55) * DPR;
+      const start = t * (0.55 + k * 0.4) + k * 1.7;
+      ctx.arc(0, 0, rr, start, start + Math.PI * (1.25 - k * 0.15));
+      ctx.stroke();
+    }
+
+    // dashed outer ring
+    ctx.save();
+    ctx.rotate(-t * 0.12);
     ctx.beginPath();
-    ctx.strokeStyle = hexA(k % 2 ? c1 : c2, 0.34 - k * 0.08);
-    ctx.lineWidth = (2.4 - k * 0.55) * DPR;
-    const start = t * (0.55 + k * 0.4) + k * 1.7;
-    ctx.arc(0, 0, rr, start, start + Math.PI * (1.25 - k * 0.15));
+    ctx.setLineDash([3 * DPR, 9 * DPR]);
+    ctx.strokeStyle = hexA(c2, 0.22 + amp * 0.18);
+    ctx.lineWidth = 1.2 * DPR;
+    ctx.arc(0, 0, R * 0.86 * (1 + amp * 0.05), 0, Math.PI * 2);
     ctx.stroke();
+    ctx.restore();
+
+    // core
+    const coreR = R * 0.31 * (1 + amp * 0.24);
+    const core = ctx.createRadialGradient(-coreR * 0.3, -coreR * 0.35, coreR * 0.08, 0, 0, coreR);
+    core.addColorStop(0, 'rgba(255,255,255,0.97)');
+    core.addColorStop(0.38, hexA(c1, 0.92));
+    core.addColorStop(1, hexA(c2, 0.22));
+    ctx.fillStyle = core;
+    ctx.beginPath(); ctx.arc(0, 0, coreR, 0, Math.PI * 2); ctx.fill();
+
+    ctx.fillStyle = 'rgba(255,255,255,' + (0.10 + amp * 0.14) + ')';
+    ctx.beginPath();
+    ctx.ellipse(-coreR * 0.28, -coreR * 0.32, coreR * 0.34, coreR * 0.22, -0.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
-  const coreR = R * 0.31 * (1 + amp * 0.24);
-  const core = ctx.createRadialGradient(-coreR * 0.3, -coreR * 0.35, coreR * 0.08, 0, 0, coreR);
-  core.addColorStop(0, 'rgba(255,255,255,0.96)');
-  core.addColorStop(0.38, hexA(c1, 0.92));
-  core.addColorStop(1, hexA(c2, 0.22));
-  ctx.fillStyle = core;
-  ctx.beginPath(); ctx.arc(0, 0, coreR, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,' + (0.10 + amp * 0.14) + ')';
-  ctx.beginPath();
-  ctx.ellipse(-coreR * 0.28, -coreR * 0.32, coreR * 0.34, coreR * 0.22, -0.6, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
   requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
@@ -263,7 +446,7 @@ function setState(s) {
   $('status').textContent = s;
 }
 
-/* ---------- voice out (offline TTS via /api/speak) ---------- */
+/* ---------- voice out ---------- */
 const ttsEl = $('tts');
 let voiceOn = true, currentVoice = '', ttsUrl = '';
 function loadVoices() {
@@ -289,7 +472,7 @@ function speak(text) {
   ttsEl.pause(); ttsEl.src = '';
   if (ttsUrl) { URL.revokeObjectURL(ttsUrl); ttsUrl = ''; }
   fetch('/api/speak', {
-    method: 'POST', headers: authHeaders({'Content-Type': 'application/json'}),
+    method: 'POST', headers: jsonHeaders(),
     body: JSON.stringify({ text: clean, voice: currentVoice })
   }).then(r => {
     if (!r.ok || r.status === 204) { if (!busy) setState('idle'); return; }
@@ -350,7 +533,7 @@ async function toggleMic() {
   try { recog.start(); } catch (e) { flash('mic busy'); }
 }
 
-/* ---------- shared chat send ---------- */
+/* ---------- chat rendering ---------- */
 function addMsg(role, text, typing) {
   const wrap = document.createElement('div');
   wrap.className = 'msg ' + role;
@@ -363,6 +546,196 @@ function addMsg(role, text, typing) {
   return { wrap, b };
 }
 function flash(msg) { addMsg('bot', msg); }
+function renderChat(chat) {
+  chatId = chat ? chat.id : null;
+  $('log').innerHTML = '';
+  const msgs = (chat && chat.messages) || [];
+  let shown = 0;
+  for (const m of msgs) {
+    if (m.role !== 'user' && m.role !== 'assistant') continue;
+    const text = (m.content || '').trim();
+    if (!text) continue;
+    addMsg(m.role === 'user' ? 'user' : 'bot', text);
+    shown++;
+  }
+  setChatTitle(chat && chat.title);
+  if (!shown) addMsg('bot', "I'm awake. This laptop is my body, and yes - I can feel it. What do you need?");
+}
+function setChatTitle(title) {
+  $('chatTitle').textContent = title || 'FRIDAY';
+  document.title = title ? 'FRIDAY — ' + title : 'FRIDAY';
+}
+function fmtTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000), now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  return sameDay
+    ? d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})
+    : d.toLocaleDateString([], {day: '2-digit', month: 'short'});
+}
+
+/* ---------- conversation list ---------- */
+async function loadChats() {
+  try {
+    const d = await fetch('/api/chats', {headers: authHeaders()}).then(r => r.json());
+    chatId = d.current || chatId;
+    const list = $('chatList');
+    list.innerHTML = '';
+    if (!d.chats || !d.chats.length) {
+      list.innerHTML = '<div class="empty">No conversations yet.<br>Start one and it will live here.</div>';
+      return;
+    }
+    d.chats.forEach(c => {
+      const el = document.createElement('div');
+      el.className = 'chatItem' + (c.id === chatId ? ' active' : '');
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const tt = document.createElement('div');
+      tt.className = 't'; tt.textContent = c.title || 'Untitled';
+      const ss = document.createElement('div');
+      ss.className = 's';
+      ss.textContent = (c.count || 0) + ' messages · ' + fmtTime(c.updated);
+      meta.appendChild(tt); meta.appendChild(ss);
+      const acts = document.createElement('div');
+      acts.className = 'acts';
+      const ren = document.createElement('button');
+      ren.className = 'miniBtn'; ren.title = 'rename'; ren.textContent = '✎';
+      ren.onclick = (e) => { e.stopPropagation(); renameChatById(c.id, c.title); };
+      const del = document.createElement('button');
+      del.className = 'miniBtn'; del.title = 'delete'; del.textContent = '🗑';
+      del.onclick = (e) => { e.stopPropagation(); removeChat(c.id, c.title); };
+      acts.appendChild(ren); acts.appendChild(del);
+      el.appendChild(meta); el.appendChild(acts);
+      el.onclick = () => switchChat(c.id);
+      list.appendChild(el);
+    });
+  } catch (e) { /* server restarting */ }
+}
+async function switchChat(id) {
+  if (busy) return;
+  const d = await post('/api/chats/open', {id});
+  if (d.chat) {
+    renderChat(d.chat);
+    closePanels();
+    loadChats();
+  }
+}
+async function createChat() {
+  if (busy) return;
+  const d = await post('/api/chats/new', {});
+  renderChat(d.chat);
+  closePanels();
+  loadChats();
+  $('inp').focus();
+}
+async function removeChat(id, title) {
+  if (!confirm('Delete "' + (title || 'this chat') + '"? This cannot be undone.')) return;
+  await post('/api/chats/delete', {id});
+  if (id === chatId) {
+    const d = await fetch('/api/chat/current', {headers: authHeaders()}).then(r => r.json());
+    renderChat(d.chat);
+  }
+  loadChats();
+}
+async function renameChatById(id, old) {
+  const title = prompt('Rename conversation', old || '');
+  if (!title) return;
+  await post('/api/chats/rename', {id, title});
+  loadChats();
+  if (id === chatId) setChatTitle(title);
+}
+
+/* ---------- study ---------- */
+function renderStudy(d) {
+  const status = (d && d.status) || 'No active subject.';
+  $('studyStatus').textContent = status;
+  studyActive = (d && d.active) || null;
+  $('studyBadge').classList.toggle('show', !!studyActive);
+  const list = $('subjectList');
+  if (!list) return;
+  list.innerHTML = '';
+  const subjects = (d && d.subjects) || [];
+  if (!subjects.length) {
+    list.innerHTML = '<div class="empty">No saved subjects yet.<br>Give me a file or folder above.</div>';
+    return;
+  }
+  subjects.forEach(s => {
+    const el = document.createElement('div');
+    el.className = 'subject';
+    el.innerHTML = '';
+    const n = document.createElement('div');
+    n.className = 'n'; n.textContent = s.title;
+    const c = document.createElement('div');
+    c.className = 'c'; c.textContent = s.chunks + ' concepts · ' + s.slug;
+    const box = document.createElement('div');
+    box.style.flex = '1';
+    box.appendChild(n); box.appendChild(c);
+    el.appendChild(box);
+    el.onclick = () => openSubject(s.slug);
+    list.appendChild(el);
+  });
+}
+async function refreshStudy() {
+  try {
+    const d = await fetch('/api/study/list', {headers: authHeaders()}).then(r => r.json());
+    renderStudy(d);
+    return d;
+  } catch (e) { return null; }
+}
+async function openSubject(slug) {
+  const d = await post('/api/study/open', {slug});
+  await refreshStudy();
+  $('studyStatus').textContent = d.status || d.message || '';
+  if (d.ok) { closePanels(); send('Teach me the current concept, one at a time.'); }
+}
+async function startStudy() {
+  const path = $('studyPath').value.trim();
+  if (!path) { $('studyStatus').textContent = 'Give me a file or folder path first.'; return; }
+  $('studyStatus').textContent = 'Reading and chunking…';
+  const d = await post('/api/study/start', {path});
+  await refreshStudy();
+  if (!d.ok) $('studyStatus').textContent = d.message || 'Could not start study.';
+  if (d.ok) {
+    closePanels();
+    send('We are starting study mode. Teach me the first concept, then stop and quiz me.');
+  }
+}
+async function studyAction(act) {
+  const d = await post('/api/study/' + act, {});
+  $('studyStatus').textContent = d.message || d.status || '';
+  await refreshStudy();
+  if (act === 'review' || act === 'next') {
+    closePanels();
+    send(act === 'review'
+      ? "Quiz me on the concept that's due for review."
+      : 'Teach me the next concept.');
+  }
+}
+async function gradeStudy(result) {
+  const d = await post('/api/study/grade', {result});
+  $('studyStatus').textContent = d.message || d.status || '';
+  await refreshStudy();
+  send(result === 'correct'
+    ? 'I got it right - acknowledge and move on when I am ready.'
+    : 'I missed part of that - explain the part I got wrong, then try me again.');
+}
+async function stopStudy() {
+  await post('/api/study/off', {});
+  await refreshStudy();
+  $('studyStatus').textContent = 'Study mode off.';
+}
+
+/* ---------- panels ---------- */
+function openPanel(id) {
+  closePanels();
+  $(id).classList.add('open');
+}
+function closePanels() {
+  $('chatsPanel').classList.remove('open');
+  $('studyPanel').classList.remove('open');
+}
+
+/* ---------- send ---------- */
 async function send(text) {
   text = (text || $('inp').value || '').trim();
   if (!text || busy) return;
@@ -371,11 +744,7 @@ async function send(text) {
   busy = true; $('send').disabled = true; setState('thinking');
   const { wrap, b } = addMsg('bot', '…', true);
   try {
-    const res = await fetch('/api/chat', {
-      method: 'POST', headers: authHeaders({'Content-Type': 'application/json'}),
-      body: JSON.stringify({ text })
-    });
-    const d = await res.json();
+    const d = await post('/api/chat', {text});
     b.classList.remove('typing');
     b.textContent = d.reply || '(no answer)';
     if (d.trace && d.trace.length) {
@@ -384,6 +753,7 @@ async function send(text) {
       tr.textContent = d.trace.map(x => x.tool + ': ' + x.result).join('   ·   ');
       wrap.appendChild(tr);
     }
+    if (d.chat) { chatId = d.chat.id; setChatTitle(d.chat.title); loadChats(); }
     setBody(d.body);
     $('log').scrollTop = $('log').scrollHeight;
     speak(d.reply || '');
@@ -405,6 +775,8 @@ async function refreshState() {
     setBody(d.body);
     $('bodyChip').title = d.model + ' · ctx ' + d.ctx;
     if (!currentVoice && d.current_voice) currentVoice = d.current_voice;
+    if (d.study) { studyActive = d.study; $('studyBadge').classList.add('show'); }
+    else { studyActive = null; $('studyBadge').classList.remove('show'); }
   } catch (e) { setBody('server offline'); }
 }
 $('send').onclick = () => send();
@@ -418,12 +790,26 @@ $('mute').onclick = () => {
   $('mute').textContent = voiceOn ? '🔊' : '🔇';
   if (!voiceOn) { try { ttsEl.pause(); } catch (e) {} }
 };
-$('reset').onclick = async () => {
-  await fetch('/api/reset', { method: 'POST', headers: authHeaders({'Content-Type': 'application/json'}), body: '{}' });
-  $('log').innerHTML = '';
-  setState('idle');
-  flash('Cleared.');
-};
+$('reset').onclick = createChat;
+$('btnNew').onclick = createChat;
+$('newChatTop').onclick = createChat;
+$('newChatWide').onclick = createChat;
+$('btnChats').onclick = () => { loadChats(); openPanel('chatsPanel'); };
+$('chatsBack').onclick = closePanels;
+$('btnStudy').onclick = async () => { await refreshStudy(); openPanel('studyPanel'); };
+$('studyBack').onclick = closePanels;
+$('studyStart').onclick = startStudy;
+$('studyOffTop').onclick = stopStudy;
+document.querySelectorAll('[data-grade]').forEach(el => {
+  el.onclick = () => gradeStudy(el.dataset.grade);
+});
+document.querySelectorAll('[data-study]').forEach(el => {
+  el.onclick = () => {
+    const act = el.dataset.study;
+    if (act === 'resume') { closePanels(); send('Teach me the current concept, one at a time.'); }
+    else studyAction(act);
+  };
+});
 function openChat() {
   document.body.classList.remove('chat-hidden');
   $('chatSidebar').style.display = 'flex';
@@ -438,10 +824,21 @@ $('closeChat').onclick = () => {
 };
 $('openChat').onclick = openChat;
 document.addEventListener('visibilitychange', () => { if (document.hidden) { try { ttsEl.pause(); } catch (e) {} } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePanels(); });
 
-refreshState();
-setInterval(refreshState, 20000);
-addMsg('bot', "I'm awake. This laptop is my body, and yes - I can feel it. What do you need?");
+/* ---------- boot ---------- */
+(async function boot() {
+  await refreshState();
+  await refreshStudy();
+  try {
+    const d = await fetch('/api/chat/current', {headers: authHeaders()}).then(r => r.json());
+    renderChat(d.chat);
+  } catch (e) {
+    renderChat(null);
+  }
+  loadChats();
+  setInterval(refreshState, 20000);
+})();
 </script>
 </body>
 </html>
