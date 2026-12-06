@@ -122,6 +122,17 @@ def test_chat_stream_retries_once_without_think(monkeypatch):
     assert "think" not in calls[1]
 
 
+def test_live_printer_hides_a_fenced_command_call():
+    out = []
+    p = F.LivePrinter(emit=out.append)
+
+    for piece in ("Let me check. ", "```", "run_command", '("dir")', "```"):
+        p.feed(piece)
+    p.finish()
+
+    assert "".join(out).strip() == "Let me check."
+
+
 def test_live_printer_hides_a_text_tool_call():
     out = []
     p = F.LivePrinter(emit=out.append)

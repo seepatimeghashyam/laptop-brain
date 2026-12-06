@@ -673,15 +673,34 @@ def extract_tool_calls(text):
     return calls, clean
 
 
-_TOOL_START = re.compile(r'\{\s*"name"\s*:|<tool_call>|<tool_response>|`{3}(?:json)?\s*\{\s*"name"')
+_TOOL_START = re.compile(r'\{\s*"name"\s*:|<tool_call>|<tool_response>|`{3}(?:json)?\s*\{\s*"name"|'
+                         r'`{3}[a-zA-Z]*\s*(?:' + _NAME_RX + r')\b')
 
 
 class LivePrinter:
-    """Streams text onward but hides anything that looks like a text-JSON tool call."""
+    """Streams text onward, hiding JSON tool calls and fenced command-style calls."""
 
     def __init__(self, emit=None):
         self.emit = emit or (lambda s: print(s, end="", flush=True))
         self.pending, self.hidden = "", False
+
+    def _hold_from(self):
+        p, n = self.pending, len(self.pending)
+        cut = n
+        k = n
+        while k > 0 and p[k - 1] == "`":          # a fence may still be arriving
+            k -= 1
+        if k < n:
+            cut = k
+        f = p.rfind("```")                         # an open fence that could become a tool block
+        if f != -1 and n - f <= 40 and re.fullmatch(r"`{3}[a-zA-Z]*\s*\w*", p[f:]):
+            cut = min(cut, f)
+        tail = p[-24:]
+        for ch in "{<":
+            i = tail.rfind(ch)
+            if i != -1:
+                cut = min(cut, n - len(tail) + i)
+        return cut
 
     def feed(self, tok):
         if self.hidden:
@@ -692,10 +711,7 @@ class LivePrinter:
             self.emit(self.pending[:m.start()])
             self.pending, self.hidden = "", True
             return
-        tail = self.pending[-24:]
-        idx = max(tail.rfind("{"), tail.rfind("<"), tail.rfind("`"))
-        keep = len(tail) - idx if idx != -1 else 0
-        cut = len(self.pending) - keep
+        cut = self._hold_from()
         self.emit(self.pending[:cut])
         self.pending = self.pending[cut:]
 
