@@ -74,19 +74,20 @@ body[data-state="speaking"]{--accent:#c06bff; --accent2:#6ea8ff}
   display:flex; flex-direction:column; gap:10px; scroll-behavior:smooth}
 #log::-webkit-scrollbar{width:8px}
 #log::-webkit-scrollbar-thumb{background:rgba(140,170,255,.18); border-radius:8px}
-.msg{display:flex; animation:rise .28s ease both}
+.msg{display:flex; flex-direction:column; min-width:0; animation:rise .28s ease both}
 @keyframes rise{from{opacity:0; transform:translateY(6px)} to{opacity:1; transform:none}}
-.msg.user{justify-content:flex-end}
-.msg.bot{justify-content:flex-start}
+.msg.user{align-items:flex-end}
+.msg.bot{align-items:flex-start}
 .bubble{max-width:84%; padding:10px 14px; border-radius:15px; font-size:14.5px;
-  line-height:1.5; white-space:pre-wrap; word-wrap:break-word}
+  line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; min-width:0}
 .msg.bot .bubble{background:rgba(110,168,255,.09); border:1px solid rgba(110,168,255,.18);
   border-bottom-right-radius:5px; box-shadow:0 6px 22px rgba(0,0,0,.14)}
 .msg.user .bubble{background:linear-gradient(135deg,#2a4bd6,#6b3fd6);
   border-bottom-left-radius:5px; box-shadow:0 6px 22px rgba(60,80,220,.22)}
 .bubble.typing{color:var(--dim); letter-spacing:.2em}
-.trace{margin-top:6px; font-size:11px; color:var(--dim);
-  font-family:ui-monospace,Consolas,monospace; opacity:.8; max-width:90%}
+.trace{margin-top:6px; font-size:11px; color:var(--dim); text-align:left;
+  font-family:ui-monospace,Consolas,monospace; opacity:.8; max-width:84%;
+  white-space:normal; overflow-wrap:anywhere}
 #composer{display:flex; flex-direction:column; gap:8px; padding:10px 12px 12px;
   border-top:1px solid var(--line); background:rgba(5,9,20,.46)}
 .composerRow{display:flex; align-items:center; gap:8px}
@@ -795,6 +796,21 @@ function closePanels() {
 }
 
 /* ---------- send ---------- */
+function traceSummary(trace) {
+  const counts = new Map();
+  trace.forEach(x => counts.set(x.tool, (counts.get(x.tool) || 0) + 1));
+  return [...counts.entries()].map(([tool, n]) => n > 1 ? tool + ' ×' + n : tool).join(' · ');
+}
+function traceDetail(trace) {
+  return trace.map(x => {
+    const text = String(x.result || '')
+      .replace(/<<<[^>]*>>>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 140);
+    return x.tool + ': ' + text;
+  }).join('\n');
+}
 async function send(text) {
   text = (text || $('inp').value || '').trim();
   if (!text || busy) return;
@@ -825,7 +841,8 @@ async function send(text) {
     if (d.trace && d.trace.length) {
       const tr = document.createElement('div');
       tr.className = 'trace';
-      tr.textContent = d.trace.map(x => x.tool + ': ' + x.result).join('   ·   ');
+      tr.textContent = 'used ' + traceSummary(d.trace);
+      tr.title = traceDetail(d.trace);
       wrap.appendChild(tr);
     }
     if (d.chat) { chatId = d.chat.id; setChatTitle(d.chat.title); loadChats(); }
