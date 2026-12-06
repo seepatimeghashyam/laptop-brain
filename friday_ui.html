@@ -169,6 +169,12 @@ header{position:fixed; left:0; top:0; right:var(--sidebar); display:flex;
 #studyPath{width:100%; padding:11px 12px; border-radius:11px; outline:none; font-size:13px;
   color:var(--fg); background:rgba(255,255,255,.04); border:1px solid var(--line);
   margin-bottom:9px}
+.examRow{display:flex; gap:8px; margin-bottom:12px}
+.examRow input{flex:1; padding:10px 12px; border-radius:11px; outline:none; font-size:13px;
+  color:var(--fg); background:rgba(255,255,255,.04); border:1px solid var(--line)}
+.examRow button{padding:10px 14px; border-radius:11px; cursor:pointer; font-size:12px;
+  color:var(--fg); background:rgba(110,168,255,.10); border:1px solid var(--line)}
+.examRow button:hover{background:rgba(110,168,255,.20)}
 #studyPath:focus{border-color:rgba(34,227,255,.45)}
 .studyStatus{font-size:12.5px; line-height:1.6; color:#c5d3f5; white-space:pre-wrap;
   background:rgba(34,227,255,.06); border:1px solid rgba(34,227,255,.16);
@@ -263,6 +269,11 @@ body.chat-hidden .hint{left:50%}
     <div class="panelBody">
       <label class="fieldLabel" for="studyPath">Folder or file to learn</label>
       <input id="studyPath" placeholder="C:\Users\you\notes.pdf  or  a folder" />
+      <label class="fieldLabel" for="studyExam">Exam date (optional)</label>
+      <div class="examRow">
+        <input id="studyExam" placeholder="YYYY-MM-DD" />
+        <button id="studyExamSave" title="apply to the active subject">Set</button>
+      </div>
       <button class="newWide" id="studyStart">◈ &nbsp;Build study set</button>
       <div class="studyStatus" id="studyStatus">No active subject.</div>
       <div class="fieldLabel">Grade your answer</div>
@@ -275,6 +286,7 @@ body.chat-hidden .hint{left:50%}
         <button data-study="next">Next concept →</button>
         <button data-study="review">Review due</button>
         <button data-study="resume">Teach me</button>
+        <button data-study="checklist">Checklist</button>
       </div>
       <div class="fieldLabel">Saved subjects</div>
       <div id="subjectList"></div>
@@ -732,13 +744,20 @@ async function startStudy() {
   const path = $('studyPath').value.trim();
   if (!path) { $('studyStatus').textContent = 'Give me a file or folder path first.'; return; }
   $('studyStatus').textContent = 'Reading and chunking…';
-  const d = await post('/api/study/start', {path});
+  const exam = $('studyExam').value.trim();
+  const d = await post('/api/study/start', {path, exam});
   await refreshStudy();
-  if (!d.ok) $('studyStatus').textContent = d.message || 'Could not start study.';
+  $('studyStatus').textContent = d.status || d.message || '';
   if (d.ok) {
     closePanels();
     send('We are starting study mode. Teach me the first concept, then stop and quiz me.');
   }
+}
+async function saveExam() {
+  const exam = $('studyExam').value.trim();
+  const d = await post('/api/study/exam', {exam});
+  $('studyStatus').textContent = d.message || d.status || '';
+  await refreshStudy();
 }
 async function studyAction(act) {
   const d = await post('/api/study/' + act, {});
@@ -856,6 +875,7 @@ $('chatsBack').onclick = closePanels;
 $('btnStudy').onclick = async () => { await refreshStudy(); openPanel('studyPanel'); };
 $('studyBack').onclick = closePanels;
 $('studyStart').onclick = startStudy;
+$('studyExamSave').onclick = saveExam;
 $('studyOffTop').onclick = stopStudy;
 document.querySelectorAll('[data-grade]').forEach(el => {
   el.onclick = () => gradeStudy(el.dataset.grade);

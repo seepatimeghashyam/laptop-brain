@@ -1529,7 +1529,7 @@ def study_list():
     return out
 
 
-def study_start(path):
+def study_start(path, exam=None):
     base = resolve(path)
     if not base.exists():
         return None, f"Not found: {base}"
@@ -1550,11 +1550,52 @@ def study_start(path):
     subject = {"slug": slug, "title": base.name or slug, "source": str(base),
                "created": time.time(), "updated": time.time(),
                "chunks": chunks, "schedule": {}, "mistakes": []}
+    if exam:
+        ts = parse_exam_date(exam)
+        if ts:
+            subject["exam"] = ts
+            subject["exam_text"] = str(exam).strip()
     _study_save(subject)
     msg = f"Study ready: {subject['title']} - {len(chunks)} concepts from {len(files)} file(s)."
+    if subject.get("exam"):
+        msg += f" Exam in {_study_days_left(subject)} day(s); intervals will be compressed."
     if skipped:
         msg += "\nSkipped: " + "; ".join(skipped[:4])
     return subject, msg
+
+
+def parse_exam_date(value):
+    """Accept an ISO date, D/M/Y, or 'YYYY-MM-DD HH:MM' and return a timestamp."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    for fmt in ("%Y-%m-%d", "%Y-%m-%d %H:%M", "%d/%m/%Y", "%d-%m-%Y",
+                "%d %b %Y", "%d %B %Y", "%b %d %Y", "%B %d %Y"):
+        try:
+            return datetime.strptime(text, fmt).timestamp()
+        except ValueError:
+            continue
+    return None
+
+
+def _study_days_left(subject, now=None):
+    exam = (subject or {}).get("exam")
+    if not exam:
+        return None
+    now = time.time() if now is None else now
+    return max(0, int((exam - now) // 86400))
+
+
+def _study_interval_days(subject, level, now=None):
+    """Base interval, squeezed so a booked exam still gets a final review."""
+    base = STUDY_INTERVALS[min(max(0, level), len(STUDY_INTERVALS) - 1)]
+    days_left = _study_days_left(subject, now)
+    if days_left is None:
+        return base
+    if days_left <= 0:
+        return base
+    # Keep at least one spare day and allow two more exposures before the exam.
+    return max(1, min(base, days_left // 2 or 1))
 
 
 def _study_due(subject, now=None):
@@ -1584,6 +1625,26 @@ def _normalise_result(result):
     return "missed"
 
 
+_EXPLAIN_RX = re.compile(
+    r"\b(?:just (?:explain|tell me|teach)|explain (?:it|this|that|the (?:concept|idea))|"
+    r"teach me (?:this|that|it|again|the (?:concept|idea))|"
+    r"i (?:don'?t|do not) (?:get|understand|follow)|no idea|i'?m lost|"
+    r"lost me|give up|skip (?:it|this)|start over|simpler)\b", re.I)
+_STUDY_Q_RX = re.compile(
+    r"^(?:what|why|how|when|where|which|who|can you|could you|would you|"
+    r"does|do|is|are|should)\b", re.I)
+
+
+def wants_explanation(text):
+    """True when the student asks to be taught instead of tested."""
+    return bool(_EXPLAIN_RX.search(" ".join(str(text or "").split())))
+
+
+def looks_like_question(text):
+    text = " ".join(str(text or "").split())
+    return bool(text and ("?" in text or _STUDY_Q_RX.match(text)))
+
+
 def study_grade(subject, chunk_id, result, note=""):
     if not subject:
         return "No active subject."
@@ -1597,13 +1658,16 @@ def study_grade(subject, chunk_id, result, note=""):
     if result == "correct":
         sch["level"] = min(sch.get("level", 0) + 1, len(STUDY_INTERVALS) - 1)
         sch["correct"] = sch.get("correct", 0) + 1
+        sch["streak"] = 0
     elif result == "partial":
         sch["level"] = max(0, sch.get("level", 0) - 1)
         sch["missed"] = sch.get("missed", 0) + 1
+        sch["streak"] = sch.get("streak", 0) + 1
     else:
         sch["level"] = 0
         sch["missed"] = sch.get("missed", 0) + 1
-    days = STUDY_INTERVALS[min(sch["level"], len(STUDY_INTERVALS) - 1)]
+        sch["streak"] = sch.get("streak", 0) + 1
+    days = _study_interval_days(subject, sch["level"], now)
     sch["due"] = now + days * 86400
     sch["last"] = now
     if result != "correct":
@@ -1612,8 +1676,14 @@ def study_grade(subject, chunk_id, result, note=""):
              "note": (note or "").strip()[:300], "result": result, "at": now})
     _study_save(subject)
     next_day = datetime.fromtimestamp(sch["due"]).strftime("%d %b")
+    tail = ""
+    if sch.get("streak", 0) >= 2:
+        tail = " Tutor mode is on for this concept - ask for a plain explanation."
+    exam = _study_days_left(subject)
+    if exam is not None:
+        tail += f" Exam in {exam} day(s)."
     return (f"{result.upper()} - level {sch['level']}, next review {next_day} "
-            f"({days} day{'s' if days != 1 else ''}).")
+            f"({days} day{'s' if days != 1 else ''}).{tail}")
 
 
 def study_status(study):
@@ -1628,13 +1698,64 @@ def study_status(study):
     lines = [f"Study: {subject['title']} - {len(subject['chunks'])} concepts",
              f"Current: {chunk['title']} (p{chunk.get('page', 1)}), mode {study.get('mode', 'learn')}",
              f"Level {sch.get('level', 0)}, due reviews: {len(due)}, mistakes: {len(subject.get('mistakes', []))}"]
+    if sch.get("streak", 0) >= 2:
+        lines.append("Tutor mode: two misses in a row - say 'just explain' for a plain walkthrough.")
+    exam = _study_days_left(subject)
+    if exam is not None:
+        lines.append(f"Exam in {exam} day(s) ({subject.get('exam_text', '')}); intervals compressed.")
     if due:
         nxt = min(due, key=lambda c: subject["schedule"].get(c["id"], {}).get("due", 0))
         lines.append(f"Next due: {nxt['title']} (p{nxt.get('page', 1)})")
     return "\n".join(lines)
 
 
-def study_prompt(study):
+def study_checklist(subject):
+    """A compact revision checklist ordered by weakness, then due date."""
+    if not subject:
+        return "No subject loaded."
+    schedule = subject.get("schedule", {})
+    now = time.time()
+    weak, due, fresh, strong = [], [], [], []
+    for ch in subject.get("chunks", []):
+        sch = schedule.get(ch.get("id"), {})
+        if sch.get("streak", 0) >= 2 or (sch.get("missed", 0) and sch.get("level", 0) == 0):
+            weak.append(ch)
+        elif not sch:
+            fresh.append(ch)
+        elif sch.get("due", 0) <= now:
+            due.append(ch)
+        else:
+            strong.append(ch)
+    lines = [f"Revision checklist - {subject['title']}",
+             f"{len(weak)} weak, {len(due)} due, {len(fresh)} unseen, {len(strong)} scheduled"]
+    for label, rows in (("Weak", weak), ("Due", due), ("Unseen", fresh), ("Later", strong)):
+        if rows:
+            preview = "; ".join(f"{c['title']} (p{c.get('page', 1)})" for c in rows[:6])
+            more = f" +{len(rows) - 6} more" if len(rows) > 6 else ""
+            lines.append(f"- {label}: {preview}{more}")
+    return "\n".join(lines)
+
+
+def set_study_exam(slug, when):
+    subject = study_load(slug) if slug else None
+    if not subject:
+        return "No subject loaded."
+    if not str(when or "").strip():
+        subject.pop("exam", None)
+        subject.pop("exam_text", None)
+        _study_save(subject)
+        return "Exam date cleared."
+    ts = parse_exam_date(when)
+    if not ts:
+        return "Could not read that date. Use YYYY-MM-DD, for example 2026-12-20."
+    subject["exam"] = ts
+    subject["exam_text"] = str(when).strip()
+    _study_save(subject)
+    return (f"Exam set for {datetime.fromtimestamp(ts):%d %b %Y} "
+            f"({_study_days_left(subject)} day(s)). Review intervals will be compressed.")
+
+
+def study_prompt(study, query=""):
     if not study:
         return ""
     subject = study_load(study.get("slug"))
@@ -1644,14 +1765,35 @@ def study_prompt(study):
     if not chunk:
         return ""
     due = len(_study_due(subject))
+    sch = subject.get("schedule", {}).get(chunk["id"], {})
+    tutor = (study.get("mode") == "tutor" or wants_explanation(query)
+             or (sch.get("streak", 0) >= 2 and looks_like_question(query)))
+    exam = _study_days_left(subject)
+    exam_line = f" Exam in {exam} day(s); prioritise weak spots." if exam is not None else ""
+    if tutor:
+        mode_block = (
+            "TUTOR MODE: the student missed this twice or asked for an explanation. "
+            "Do not quiz or grade. Explain this one concept plainly: what it is, why it "
+            "matters, an everyday analogy, one worked example, and the single most common "
+            "mistake. Then invite one specific question and wait. Do not call study_update "
+            "until they answer a check question again.")
+    else:
+        mode_block = (
+            "Teach exactly ONE concept from the material below. Cite it as "
+            f"({chunk['title']} p{chunk.get('page', 1)}).\n"
+            "Structure: 1) formal definition, 2) intuition, 3) one worked example, "
+            "4) two trap points, 5) three short check questions. Then STOP and wait for "
+            "the student's answer. When they answer, grade it honestly and call "
+            "study_update with result correct, partial, or missed.")
+    checklist = study_checklist(subject).splitlines()
+    weak_line = next((ln for ln in checklist if ln.startswith("- Weak:")), "")
     return f"""[STUDY MODE] Subject: {subject['title']} - {chunk['title']} (p{chunk.get('page', 1)})
-Mode: {study.get('mode', 'learn')}. Due reviews: {due}. Concepts: {len(subject['chunks'])}.
+Mode: {study.get('mode', 'learn')}. Due reviews: {due}. Concepts: {len(subject['chunks'])}.{exam_line}
+{weak_line}
 
-Teach exactly ONE concept from the material below. Cite it as ({chunk['title']} p{chunk.get('page', 1)}).
-Structure: 1) formal definition, 2) intuition, 3) one worked example, 4) two trap points,
-5) three short check questions. Then STOP and wait for the student's answer.
-When they answer, grade it honestly and call study_update with result correct, partial, or missed.
+{mode_block}
 Never dump the whole chunk, never teach more than one concept, and never invent material.
+If the student says "just explain", "I don't get it", or "skip", switch to tutor mode.
 --- MATERIAL ---
 {chunk['text'][:2600]}"""
 
@@ -1732,6 +1874,14 @@ def study_command(arg):
         print(study_next(study))
     elif low in ("review", "r"):
         print(study_review(study))
+    elif low in ("checklist", "plan"):
+        slug = (study or {}).get("slug")
+        subject = study_load(slug) if slug else None
+        print(study_checklist(subject) if subject else "No active subject.")
+    elif low.startswith("exam"):
+        parts = arg.split(maxsplit=1)
+        when = parts[1] if len(parts) > 1 else ""
+        print(set_study_exam((study or {}).get("slug"), when))
     elif low.startswith("grade"):
         parts = arg.split(maxsplit=2)
         result = parts[1] if len(parts) > 1 else "partial"
@@ -1946,7 +2096,7 @@ def context_message(messages=None, study=None, summary=None):
     web = auto_web_context(query)
     if web:
         parts.append(web)
-    sp = study_prompt(study)
+    sp = study_prompt(study, query)
     if sp:
         parts.append(sp)
     parts.append(f"[BODY NOW] {body_status()}")

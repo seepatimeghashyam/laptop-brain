@@ -580,7 +580,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps({"chat": chat}))
         elif route == "/api/study/start":
             path = (data.get("path") or "").strip()
-            subject, msg = F.study_start(path)
+            exam = (data.get("exam") or "").strip()
+            subject, msg = F.study_start(path, exam or None)
             if subject:
                 with _lock:
                     F.state["study"] = {"slug": subject["slug"], "current": 0, "mode": "learn"}
@@ -589,6 +590,12 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": bool(subject), "message": msg,
                 "status": F.study_status(F.state.get("study")),
             }))
+        elif route == "/api/study/exam":
+            with _lock:
+                msg = F.set_study_exam((F.state.get("study") or {}).get("slug"),
+                                       data.get("exam") or "")
+            self._send(200, json.dumps({"message": msg,
+                                        "status": F.study_status(F.state.get("study"))}))
         elif route == "/api/study/open":
             slug = (data.get("slug") or "").strip()
             subject = F.study_load(slug)
@@ -615,6 +622,12 @@ class Handler(BaseHTTPRequestHandler):
                 msg = F.study_review(F.state.get("study"))
             self._send(200, json.dumps({"message": msg,
                                         "status": F.study_status(F.state.get("study"))}))
+        elif route == "/api/study/checklist":
+            study = F.state.get("study") or {}
+            subject = F.study_load(study.get("slug")) if study.get("slug") else None
+            self._send(200, json.dumps({
+                "message": F.study_checklist(subject) if subject else "No active subject.",
+                "status": F.study_status(F.state.get("study"))}))
         elif route == "/api/study/grade":
             with _lock:
                 msg = F.study_grade_current(F.state.get("study"),

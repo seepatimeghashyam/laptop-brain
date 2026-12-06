@@ -222,9 +222,17 @@ splits it into concept-sized chunks, and teaches **one concept per turn**:
 definition, intuition, a worked example, traps, then check questions. It cites
 the source page, grades your answer as `correct`, `partial`, or `missed`, and
 schedules the next review on a 1 / 3 / 7 / 16 / 35 / 70-day ladder. Misses are
-logged with a note so the next pass targets them. PDF/DOCX/PPTX support needs
-`pypdf` / `python-docx` / `python-pptx`; without them the rest still works and
-you get a clear install hint.
+logged with a note so the next pass targets them.
+
+Two misses in a row on the same concept — or saying "just explain", "I don't
+get it", or "skip" — switches that turn to **tutor mode**: a plain walkthrough
+with an analogy and the common mistake, no quiz, no grading. Set an exam date
+(`YYYY-MM-DD`, or `/study exam 2026-12-20`, or the exam field in the study
+panel) and review intervals are compressed so the ladder still lands before
+the exam. `/study checklist` (or the Checklist button) prints a revision list
+ordered weak → due → unseen → later. PDF/DOCX/PPTX support needs `pypdf` /
+`python-docx` / `python-pptx`; without them the rest still works and you get a
+clear install hint.
 
 **The body.** Her prompt ends with a live line like:
 
@@ -260,7 +268,7 @@ Terminal commands: `/body` (live sensors), `/persona` (show the character file),
 `/vibe <name>` (switch personality), `/think on|off`, `/model`, `/ctx`,
 `/memory` (`search <q>`, `add <fact>`, `forget <id or text>`), `/chats`
 (saved conversations), `/study <path>` (`next`, `review`, `grade <result>`,
-`list`, `off`), `/unload` (free VRAM while you work).
+`checklist`, `exam <date>`, `list`, `off`), `/unload` (free VRAM while you work).
 
 ---
 
@@ -298,8 +306,9 @@ python -m pytest -q tests
 
 The suite covers line-ending/encoding round trips, binary detection, taint
 gating, UI token/origin checks, auto-commit refusal, history budgeting, path
-parsing with spaces, study chunking and the review ladder, chat create/resume/
-rename/delete, memory add/dedupe/forget/migration/retrieval, FRIDAY's
+parsing with spaces, study chunking, the review ladder, tutor mode, exam-date
+compression, the revision checklist, chat create/resume/rename/delete, memory
+add/dedupe/forget/migration/retrieval/importance, FRIDAY's
 placeholder guard/compaction, web result parsing and relevance filtering,
 automatic search cleanup/budget, the repeated/plan-only reply guards, the UI
 chat layer, token streaming, idle unload, and TTS engine selection. CI is
