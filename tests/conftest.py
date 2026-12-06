@@ -15,6 +15,25 @@ import JARVIS  # noqa: E402
 
 
 @pytest.fixture
+def friday(tmp_path, monkeypatch):
+    import FRIDAY as F
+    data = tmp_path / ".jarvis"
+    monkeypatch.setattr(F, "DATA_DIR", data)
+    monkeypatch.setattr(F, "MEMORY_JSON", data / "memory.json")
+    monkeypatch.setattr(F, "MEMORY_FILE", tmp_path / "memory.md")
+    monkeypatch.setattr(F, "CHATS_DIR", data / "chats")
+    monkeypatch.setattr(F, "STUDY_DIR", data / "study")
+    monkeypatch.setattr(F, "BACKUP_DIR", tmp_path / ".jarvis_backups")
+    F._MEM_CACHE["items"] = None
+    monkeypatch.setitem(F.state, "study", None)
+    monkeypatch.setitem(F.state, "study_subject", None)
+    monkeypatch.setitem(F.state, "summary", "")
+    monkeypatch.setitem(F.state, "prompt_tokens", 0)
+    monkeypatch.setitem(F.state, "eval_tokens", 0)
+    return F
+
+
+@pytest.fixture
 def jarvis(tmp_path, monkeypatch):
     """Import JARVIS and point its working state at a throwaway project."""
     monkeypatch.setitem(JARVIS.state, "root", tmp_path)

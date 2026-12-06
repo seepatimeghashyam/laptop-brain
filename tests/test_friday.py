@@ -29,7 +29,7 @@ def test_body_is_not_in_the_cached_prompt(monkeypatch):
 
 
 def test_compact_keeps_recent_turns(monkeypatch):
-    monkeypatch.setattr(F, "summarize", lambda old: "summary")
+    monkeypatch.setattr(F, "summarize", lambda old, previous="": "summary")
     messages = []
     for i in range(F.MAX_TURNS_KEPT + 3):
         messages.append({"role": "user", "content": f"u{i}"})
