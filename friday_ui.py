@@ -32,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 HTML_FILE = HERE / "friday_ui.html"
 SIMPLE_HTML_FILE = HERE / "simple_chat.html"
 MAX_SPEAK_CHARS = 2000
+DEFAULT_TTS_RATE = 175
 
 # SEC-1: a page on another site must not be able to drive the full agent.
 # A random token per launch is injected into the served HTML; every /api call
@@ -100,21 +101,41 @@ def reap(now):
 
 # ---------------------------------------------------------------- TTS backend
 class TTS:
-    """Speak FRIDAY's replies with the offline Windows (Sapi5) voice."""
+    """Speak FRIDAY's replies with whichever offline voice engine is installed."""
 
     def __init__(self):
-        self.engine = None
         self.voice = os.environ.get("FRIDAY_VOICE", "")
         self.speed = float(os.environ.get("FRIDAY_TTS_SPEED", "1.0"))
         self._voices = []
-        self._init_pyttsx3()
+        self.backend, self.label = self._probe()
+        if self.backend == "neural":
+            self.voice = "neural"
+            print(f"[tts] {self.label}")
+        elif self.backend == "sapi":
+            self._init_sapi()
+        else:
+            print("[tts] no engine - replies will be text only")
 
-    # ---- pyttsx3 (windows native, offline, instant) ----
-    def _init_pyttsx3(self):
+    def _probe(self):
+        """Ask the helper process which engine it can actually use right now."""
+        try:
+            p = subprocess.run([sys.executable, str(HERE / "tts_speak.py"), "--probe"],
+                               capture_output=True, check=False, timeout=30)
+            for line in reversed((p.stdout or b"").decode("utf-8", "replace").splitlines()):
+                line = line.strip()
+                if line.startswith("{"):
+                    data = json.loads(line)
+                    return data.get("engine", "none"), data.get("label", "none")
+        except Exception as e:
+            print(f"[tts] probe failed ({e})")
+        return "none", "none"
+
+    # ---- pyttsx3 (Windows native, offline, instant) ----
+    def _init_sapi(self):
         try:
             import pyttsx3
-            self.engine = pyttsx3.init()
-            self._voices = self._safe_voices()
+            eng = pyttsx3.init()
+            self._voices = self._safe_voices(eng)
             pick = None
             for v in self._voices:
                 n = (v.get("label", "") or "").lower()
@@ -122,32 +143,31 @@ class TTS:
                     pick = v["id"]
                     break
             if pick:
-                self.engine.setProperty("voice", pick)
                 if not self.voice:
                     self.voice = pick
-            self.engine.setProperty("rate", int(175 * self.speed))
             label = next((v["label"] for v in self._voices if v["id"] == self.voice), None)
             print(f"[tts] pyttsx3 active: {label or self.voice or (self._voices[0]['label'] if self._voices else 'default')}")
         except Exception as e:
             print(f"[tts] pyttsx3 unavailable ({e})")
-            self.engine = None
+            self.backend = "none"
 
-    def _safe_voices(self):
+    @staticmethod
+    def _safe_voices(engine):
         """Sapi5 voices() can throw COMError on some Windows configs; never let it crash the UI."""
-        if self.engine is None:
-            return []
         try:
-            vs = self.engine.getProperty("voices") or []
+            vs = engine.getProperty("voices") or []
             return [{"id": getattr(v, "id", ""), "label": getattr(v, "name", "") or getattr(v, "id", "")} for v in vs]
         except Exception as e:
             print(f"[tts] voices enumeration failed ({e})")
             return []
 
     def available(self):
-        return self.engine is not None
+        return self.backend != "none"
 
     def voices(self):
         """Return voice options for the UI (cached at startup)."""
+        if self.backend == "neural":
+            return [{"id": "neural", "label": self.label}]
         return list(self._voices[:8])
 
     @staticmethod
@@ -165,15 +185,19 @@ class TTS:
     def speak(self, text):
         """Return (audio_bytes, mime) or None if no TTS."""
         text = self._clean(text or "")
-        if not text or self.engine is None:
+        if not text or not self.available():
             return None
-        # pyttsx3/Sapi5 is not thread-safe: run it in a separate process.
+        # Voice engines are not thread-safe: run them in a separate process.
         try:
-            cmd = [sys.executable, str(HERE / "tts_speak.py"), text]
-            if self.voice:
-                cmd.append(self.voice)
-            cmd.append(str(int(175 * self.speed)))
-            p = subprocess.run(cmd, capture_output=True, check=False, timeout=30)
+            cmd = [sys.executable, str(HERE / "tts_speak.py")]
+            if self.backend == "neural":
+                cmd += ["--engine", "neural", text]
+            else:
+                cmd.append(text)
+                if self.voice:
+                    cmd.append(self.voice)
+                cmd.append(str(int(DEFAULT_TTS_RATE * self.speed)))
+            p = subprocess.run(cmd, capture_output=True, check=False, timeout=90)
             if p.stdout:
                 return p.stdout, "audio/wav"
             err = (p.stderr or b"").decode("utf-8", errors="replace").strip()
