@@ -151,6 +151,76 @@ def speak(text):
 
 
 # ---------------------------------------------------------------- tools
+def _detect_newline(data):
+    crlf = data.count(b"\r\n")
+    lf = data.count(b"\n") - crlf
+    cr = data.count(b"\r") - crlf
+    if crlf and crlf >= lf and crlf >= cr:
+        return "\r\n"
+    if cr and not lf:
+        return "\r"
+    return "\n"
+
+
+def _decode_bytes(data):
+    """Decode without losing bytes: UTF-8 first, then the common Windows codepage."""
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data.decode("utf-8-sig"), "utf-8-sig"
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16"), "utf-16"
+    try:
+        return data.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        pass
+    try:
+        return data.decode("cp1252"), "cp1252"
+    except UnicodeDecodeError:
+        return data.decode("latin-1"), "latin-1"
+
+
+def is_binary_file(p):
+    try:
+        with Path(p).open("rb") as fh:
+            return b"\x00" in fh.read(8192)
+    except OSError:
+        return False
+
+
+# Remember encoding and newline style so a later write goes back the same way.
+_FILE_META = {}
+
+
+def read_text_preserve(p):
+    path = Path(p)
+    data = path.read_bytes()
+    text, enc = _decode_bytes(data)
+    if enc == "utf-16":
+        nl = "\r\n" if "\r\n" in text else ("\r" if "\r" in text else "\n")
+    else:
+        nl = _detect_newline(data)
+    _FILE_META[str(path.resolve())] = (enc, nl)
+    if nl != "\n":
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return text
+
+
+def write_text_preserve(p, text):
+    """Write text back with the encoding and newlines the file was read with."""
+    path = Path(p)
+    enc, nl = _FILE_META.get(str(path.resolve()), ("utf-8", "\n"))
+    out = str(text).replace("\r\n", "\n").replace("\r", "\n")
+    if nl != "\n":
+        out = out.replace("\n", nl)
+    try:
+        data = out.encode(enc)
+    except UnicodeEncodeError:
+        # The new text cannot be represented in the original encoding; keep the
+        # content as UTF-8 instead of silently replacing characters.
+        data, enc = out.encode("utf-8"), "utf-8"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
 def list_files(path="."):
     folder = resolve(path)
     if not folder.is_dir():
@@ -171,13 +241,12 @@ def read_file(path):
         return text[:15000] + (f"\n...[truncated, {len(text)} chars total]" if len(text) > 15000 else "")
     if p.stat().st_size > MAX_FILE_BYTES:
         return f"File is {p.stat().st_size} bytes (limit {MAX_FILE_BYTES}). Use run_command to read parts."
+    if is_binary_file(p):
+        return f"ERROR: {p.name} looks binary; use a document tool or run_command."
     try:
-        head = p.open("rb").read(1024)
-        if b"\x00" in head:
-            return f"ERROR: {p.name} looks binary; use a document tool or run_command."
-    except OSError:
-        pass
-    return p.read_text(encoding="utf-8", errors="replace")
+        return read_text_preserve(p)
+    except (OSError, UnicodeError) as e:
+        return f"ERROR: could not read {p.name}: {e}"
 
 
 def write_file(path, content):
@@ -190,8 +259,7 @@ def write_file(path, content):
         b = BACKUP_DIR / f"{datetime.now():%Y%m%d_%H%M%S}_{p.name}"
         shutil.copy2(p, b)
         backup = f" (old version backed up to {b.name})"
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(content, encoding="utf-8")
+    write_text_preserve(p, content)
     log(f"WRITE {p} ({len(content)} chars)")
     return f"Wrote {len(content)} characters to {p}{backup}"
 

@@ -30,6 +30,9 @@ def friday(tmp_path, monkeypatch):
     monkeypatch.setitem(F.state, "summary", "")
     monkeypatch.setitem(F.state, "prompt_tokens", 0)
     monkeypatch.setitem(F.state, "eval_tokens", 0)
+    monkeypatch.setitem(F.state, "confirm", False)
+    monkeypatch.setitem(F.state, "tainted", False)
+    monkeypatch.setitem(F.state, "ui", False)
     return F
 
 
