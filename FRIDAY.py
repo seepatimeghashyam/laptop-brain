@@ -1044,12 +1044,46 @@ def _mem_tokens(text):
             if (len(w) > 1 or w.isdigit()) and w not in _MEM_STOP]
 
 
+# Durable preferences and identity facts deserve more room than passing chatter.
+_MEM_SIGNAL_RX = re.compile(
+    r"\b(?:i (?:really )?(?:like|love|prefer|hate|dislike|want|need|use|work|study)|"
+    r"my (?:name|birthday|goal|dream|job|major|school|project|dog|cat|family)|"
+    r"i(?:'m| am) (?:a|an|from|studying|learning|working)|"
+    r"allergic|deadline|exam|always|never|remember|important|pronouns?|"
+    r"call me|don't call me)\b", re.I)
+_MEM_TAG_WEIGHT = {"core": 0.15, "identity": 0.12, "preference": 0.10,
+                   "study": 0.06, "migrated": 0.0}
+
+
+def mem_importance(text, tags=None, source="user", pinned=False, hits=0):
+    """Cheap 0-1 importance from wording and metadata; no model call."""
+    text = " ".join(str(text or "").split())
+    tags = {str(t).lower() for t in (tags or [])}
+    score = 0.20
+    if pinned:
+        score += 0.30
+    score += max((_MEM_TAG_WEIGHT.get(t, 0.03) for t in tags), default=0.0)
+    if _MEM_SIGNAL_RX.search(text):
+        score += 0.25
+    if re.search(r"\d", text):
+        score += 0.05
+    if 20 <= len(text) <= 240:
+        score += 0.05
+    if len(text) > 400:
+        score -= 0.10
+    if str(source) == "user":
+        score += 0.05
+    score += min(0.10, max(0, int(hits or 0)) * 0.01)
+    return round(min(1.0, max(0.0, score)), 3)
+
+
 def _new_item(text, tags=None, source="user", pinned=False):
     text = " ".join((text or "").split())
     return {"id": hashlib.sha1(text.lower().encode("utf-8")).hexdigest()[:10],
             "text": text, "tags": sorted(set(tags or [])), "source": source,
             "created": time.time(), "updated": time.time(),
-            "hits": 0, "last_used": 0.0, "pinned": bool(pinned)}
+            "hits": 0, "last_used": 0.0, "pinned": bool(pinned),
+            "importance": mem_importance(text, tags, source, pinned)}
 
 
 def _mem_migrate():
@@ -1091,8 +1125,17 @@ def _mem_load(force=False):
         items = []
     if not items:
         items = _mem_migrate()
+    changed = False
+    for it in items:
+        if "importance" not in it:
+            it["importance"] = mem_importance(
+                it.get("text"), it.get("tags"), it.get("source"),
+                it.get("pinned"), it.get("hits"))
+            changed = True
     _MEM_CACHE["items"] = items
     if not MEMORY_JSON.exists() and items:
+        _mem_write()
+    elif changed:
         _mem_write()
     return items
 
@@ -1112,6 +1155,9 @@ def memory_add(text, tags=None, source="user", pinned=False):
             it["pinned"] = it.get("pinned") or bool(pinned)
             if len(text) > len(it["text"]):
                 it["text"] = text
+            it["importance"] = mem_importance(
+                it["text"], it.get("tags"), it.get("source"),
+                it.get("pinned"), it.get("hits"))
             _mem_write()
             return f"Updated memory {it['id']}: {it['text']}"
     it = _new_item(text, tags, source, pinned)
@@ -1165,15 +1211,21 @@ def memory_search(query, k=6):
         if qt and query.lower() in it["text"].lower():
             score += 3.0
         if not qt:
-            score = 0.1
+            score = 0.1 + 2.0 * float(it.get("importance", 0.3))
         age_days = max(0.0, (now - it.get("updated", now)) / 86400.0)
         score += 0.5 / (1.0 + age_days / 30.0)
+        score += 1.2 * float(it.get("importance", 0.3))
+        score += min(0.3, 0.01 * int(it.get("hits") or 0))
         if it.get("pinned"):
             score += 0.4
         if score > 0:
             scored.append((score, it))
     scored.sort(key=lambda x: x[0], reverse=True)
-    return [it for _, it in scored[:max(1, k)]]
+    top = [it for _, it in scored[:max(1, k)]]
+    for it in top:
+        it["hits"] = int(it.get("hits") or 0) + 1
+        it["last_used"] = now
+    return top
 
 
 def memory_context(query="", budget=1400):
@@ -1205,7 +1257,9 @@ def memory_stats():
     items = _mem_load()
     pinned = sum(1 for it in items if it.get("pinned"))
     tags = sorted({t for it in items for t in (it.get("tags") or [])})
-    return f"{len(items)} memories ({pinned} pinned); tags: {', '.join(tags) or 'none'}"
+    avg = (sum(float(it.get("importance", 0)) for it in items) / len(items)) if items else 0
+    return (f"{len(items)} memories ({pinned} pinned, avg importance {avg:.2f}); "
+            f"tags: {', '.join(tags) or 'none'}")
 
 
 def read_memory():

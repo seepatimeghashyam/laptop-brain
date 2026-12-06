@@ -183,10 +183,14 @@ without manual filing. Opening the app starts a fresh chat; nothing is lost.
 **Memory with retrieval.** Durable facts live in structured form
 (`.jarvis/memory.json`): text, tags, timestamps, pin state, and use counts.
 On every turn the agent pulls back the most relevant few by keyword overlap,
-recency, and pinning, and injects them as `[RECALL]` — not the entire file. Near
-duplicates merge instead of piling up, and `memory_forget` removes a fact by id
-or text. `memory.md` is still written as a human-readable mirror, and an old
-bullet-list `memory.md` is migrated on first load.
+recency, pinning, and an offline importance score, and injects them as
+`[RECALL]` - not the entire file. Importance is heuristic, not a second model
+call: pinned notes, identity and preference wording ("I prefer", "my name is",
+"allergic", "deadline"), tags, and length raise it, so "User is allergic to
+peanuts" outranks "the cafeteria was noisy". Near duplicates merge instead of
+piling up, and `memory_forget` removes a fact by id or text. `memory.md` is
+still written as a human-readable mirror, and an old bullet-list `memory.md` is
+migrated on first load.
 
 **Live web, automatically.** When a question depends on something that may have
 changed — news, prices, releases, scores, weather, "latest", a named office

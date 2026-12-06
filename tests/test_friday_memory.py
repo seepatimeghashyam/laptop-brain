@@ -57,3 +57,55 @@ def test_search_chats_reads_saved_json(friday):
     out = friday.search_chats("eigenvalues")
 
     assert "Algebra" in out and "eigenvalues" in out
+
+def test_importance_rewards_preferences_and_pinning(friday):
+    low = friday.mem_importance("saw a bird outside")
+    pref = friday.mem_importance("User prefers tea over coffee")
+    pinned = friday.mem_importance("User prefers tea over coffee", pinned=True)
+
+    assert low < pref < pinned
+    assert 0.0 <= low <= 1.0 and 0.0 <= pinned <= 1.0
+
+
+def test_memory_add_stores_importance(friday):
+    friday.memory_add("User is allergic to peanuts", tags=["identity"])
+
+    item = friday.memory_all()[0]
+
+    assert item["importance"] >= 0.65
+
+
+def test_legacy_items_gain_importance_on_load(friday):
+    friday.MEMORY_JSON.parent.mkdir(parents=True)
+    friday.MEMORY_JSON.write_text(
+        '{"items":[{"id":"abc","text":"User prefers dark mode","tags":[],'
+        '"source":"user","created":1,"updated":1,"hits":0,"last_used":0,'
+        '"pinned":false}]}', encoding="utf-8")
+    friday._MEM_CACHE["items"] = None
+
+    item = friday.memory_all()[0]
+
+    assert 0.0 < item["importance"] <= 1.0
+
+
+def test_empty_query_surfaces_important_memory_first(friday):
+    friday.memory_add("User prefers dark mode", tags=["preference"])
+    friday.memory_add("The cafeteria was noisy today")
+
+    hits = friday.memory_search("")
+
+    assert "dark mode" in hits[0]["text"]
+
+
+def test_search_records_usage(friday):
+    friday.memory_add("User prefers dark mode")
+
+    hit = friday.memory_search("dark mode")[0]
+
+    assert hit["hits"] == 1
+    assert hit["last_used"] > 0
+
+def test_memory_stats_reports_average_importance(friday):
+    friday.memory_add("User prefers dark mode")
+
+    assert "avg importance" in friday.memory_stats()
