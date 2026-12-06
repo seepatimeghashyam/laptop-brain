@@ -188,8 +188,8 @@ def run_turn(user_text, on_delta=None):
         printer = F.LivePrinter(emit=push) if on_delta else None
         for chunk in F.chat_stream(
             model=F.state["model"],
-            messages=([{"role": "system", "content": F.system_prompt(summary)}]
-                      + msgs + [F.context_message(msgs, F.state.get("study"))]),
+            messages=([{"role": "system", "content": F.system_prompt()}]
+                      + msgs + [F.context_message(msgs, F.state.get("study"), summary)]),
             tools=F.TOOLS, keep_alive=F.KEEP_ALIVE,
             options={"num_ctx": F.state["ctx"], "temperature": F.TEMPERATURE},
         ):

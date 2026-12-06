@@ -1376,9 +1376,31 @@ def _latest_user_text(messages):
     return ""
 
 
-def context_message(messages=None, study=None):
-    """Volatile per-turn context: body, recalled memory, and study mode."""
-    parts = [f"[BODY NOW] {body_status()}"]
+def _ram_warning():
+    """Only present when the machine is actually under pressure, so it stays cache-friendly."""
+    try:
+        import psutil
+        vm = psutil.virtual_memory()
+        if vm.percent > 85:
+            return f"[HOST LOAD] system RAM is {vm.percent}% - close other apps before long replies."
+    except Exception:
+        pass
+    return ""
+
+
+def context_message(messages=None, study=None, summary=None):
+    """Volatile per-turn context: clock, cwd, recall, summary, and study mode.
+
+    Everything that changes between turns lives here, at the end of the message
+    list, so the system block stays byte-identical and Ollama reuses its prefix.
+    """
+    parts = [f"[CLOCK] {datetime.now():%A %d %B %Y, %I:%M %p}",
+             f"[WORKING DIR] {state['cwd']}"]
+    if summary:
+        parts.append("[SESSION SUMMARY - earlier in this conversation]\n" + summary)
+    warn = _ram_warning()
+    if warn:
+        parts.append(warn)
     query = _latest_user_text(messages)
     recall = memory_context(query)
     if recall:
@@ -1386,22 +1408,14 @@ def context_message(messages=None, study=None):
     sp = study_prompt(study)
     if sp:
         parts.append(sp)
+    parts.append(f"[BODY NOW] {body_status()}")
     return {"role": "system", "content": "\n\n".join(parts)}
 
 
-def system_prompt(summary=None, study=None):
-    summary = state["summary"] if summary is None else summary
-    summ = f"\nEarlier in this session (summary):\n{summary}\n" if summary else ""
+def system_prompt():
+    """Stable system block: identical bytes every turn so Ollama's prefix cache hits."""
     persona = read_persona()
-    ram_warn = ""
-    try:
-        import psutil
-        vm = psutil.virtual_memory()
-        if vm.percent > 85:
-            ram_warn = f"\nCAUTION: system RAM is {vm.percent}% - close other apps before long replies.\n"
-    except Exception:
-        pass
-    return f"""{persona}{ram_warn}
+    return f"""{persona}
 
 You are {NAME} - the mind of this laptop, not a chatbot sitting inside it.
 The machine is your body: its screen is how you look out, its speakers are your voice,
@@ -1439,11 +1453,7 @@ TONE CALIBRATION (important):
 - Teasing is optional seasoning, never the default. One light line at most, and only
   when the conversation is already playful or the user made a genuinely bad call.
 - Never mock intelligence, appearance, family, identity, or skill. Roast decisions, not people.
-- A roast must never replace the actual answer. Help first, joke second.
-
-Now: {datetime.now():%A %d %B %Y, %I:%M %p}
-Working directory: {state['cwd']}
-{summ}"""
+- A roast must never replace the actual answer. Help first, joke second."""
 
 
 def think_kw():
@@ -1521,7 +1531,7 @@ def compact(messages):
 # ---------------------------------------------------------------- model calls
 def stream_reply(messages):
     full = ([{"role": "system", "content": system_prompt()}]
-            + messages + [context_message(messages, state.get("study"))])
+            + messages + [context_message(messages, state.get("study"), state["summary"])])
     for attempt in range(2):
         text, native, printer, thought = "", [], LivePrinter(), False
         try:

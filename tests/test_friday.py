@@ -28,6 +28,34 @@ def test_body_is_not_in_the_cached_prompt(monkeypatch):
     assert F.body_message()["content"] == "[BODY NOW] CPU 1%"
 
 
+def test_system_prompt_is_identical_between_turns(monkeypatch):
+    monkeypatch.setattr(F, "read_persona", lambda: "persona text")
+    monkeypatch.setitem(F.state, "cwd", "C:/one")
+
+    first = F.system_prompt()
+    monkeypatch.setitem(F.state, "cwd", "C:/two")
+    second = F.system_prompt()
+
+    assert first == second
+    assert "C:/one" not in first and "C:/two" not in second
+
+
+def test_clock_cwd_and_summary_live_in_the_volatile_message(monkeypatch):
+    monkeypatch.setattr(F, "body_status", lambda: "CPU 1%")
+    monkeypatch.setattr(F, "memory_context", lambda q="": "")
+    monkeypatch.setattr(F, "_ram_warning", lambda: "[HOST LOAD] busy")
+    monkeypatch.setitem(F.state, "cwd", "C:/work")
+
+    text = F.context_message([{"role": "user", "content": "hi"}], None,
+                             "we planned the rewrite")["content"]
+
+    assert "[CLOCK]" in text
+    assert "[WORKING DIR] C:/work" in text
+    assert "we planned the rewrite" in text
+    assert "[HOST LOAD] busy" in text
+    assert text.rstrip().endswith("[BODY NOW] CPU 1%")
+
+
 def test_compact_keeps_recent_turns(monkeypatch):
     monkeypatch.setattr(F, "summarize", lambda old, previous="": "summary")
     messages = []
