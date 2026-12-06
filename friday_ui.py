@@ -60,7 +60,43 @@ def request_ok(method, path, headers):
     return True, ""
 
 _lock = threading.Lock()
-STATE = {"chat_id": None, "messages": [], "summary": ""}
+STATE = {"chat_id": None, "messages": [], "summary": "",
+         "last_seen": time.time(), "model_loaded": False, "unload_at": None}
+# Keep the model resident while the page is in use, then release the GPU.
+ACTIVE_KEEP_ALIVE = os.environ.get("FRIDAY_KEEP_ALIVE", "10m")
+IDLE_UNLOAD = float(os.environ.get("FRIDAY_IDLE_UNLOAD", "300"))
+
+
+def should_unload(now, last, loaded):
+    """Pure idle rule: only unload something that was actually loaded."""
+    return bool(loaded) and (now - last) > IDLE_UNLOAD
+
+
+def cancel_unload():
+    """A page load or a new message cancels a pending tab-close unload."""
+    STATE["unload_at"] = None
+
+
+def reap(now):
+    """Unload after a tab-close grace period or IDLE_UNLOAD seconds of quiet.
+
+    Returns True when the model was released. Safe to call when nothing is loaded.
+    """
+    if not STATE.get("model_loaded"):
+        STATE["unload_at"] = None
+        return False
+    at = STATE.get("unload_at")
+    due = at is not None and now >= at
+    if not (due or should_unload(now, STATE.get("last_seen", 0), True)):
+        return False
+    with _lock:
+        if not STATE.get("model_loaded"):
+            STATE["unload_at"] = None
+            return False
+        F.unload_model()
+        STATE["model_loaded"] = False
+        STATE["unload_at"] = None
+    return True
 
 # ---------------------------------------------------------------- TTS backend
 class TTS:
@@ -190,10 +226,11 @@ def run_turn(user_text, on_delta=None):
             model=F.state["model"],
             messages=([{"role": "system", "content": F.system_prompt()}]
                       + msgs + [F.context_message(msgs, F.state.get("study"), summary)]),
-            tools=F.TOOLS, keep_alive=F.KEEP_ALIVE,
+            tools=F.TOOLS, keep_alive=ACTIVE_KEEP_ALIVE,
             options={"num_ctx": F.state["ctx"], "temperature": F.TEMPERATURE},
         ):
             m = chunk.message
+            STATE["model_loaded"] = True
             if m.content:
                 parts.append(m.content)
                 if printer:
@@ -343,7 +380,10 @@ class Handler(BaseHTTPRequestHandler):
         if not ok:
             self._send(403, why, "text/plain; charset=utf-8")
             return
+        STATE["last_seen"] = time.time()
         route = urlparse(self.path).path
+        if route in ("/", "/index.html", "/orb", "/chat"):
+            cancel_unload()
         if route in ("/", "/index.html", "/orb"):
             try:
                 self._send(200, _html_with_token(HTML_FILE), "text/html; charset=utf-8")
@@ -360,6 +400,7 @@ class Handler(BaseHTTPRequestHandler):
                 "name": F.NAME, "model": F.state["model"], "ctx": F.state["ctx"],
                 "body": F.body_status(), "tts": TTS_ENGINE.available(),
                 "voices": TTS_ENGINE.voices(), "current_voice": TTS_ENGINE.voice,
+                "model_loaded": bool(STATE.get("model_loaded")),
                 "chat": {"id": chat["id"], "title": chat.get("title") or "New chat"},
                 "study": F.state.get("study"),
             }))
@@ -404,7 +445,9 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             data = {}
         route = urlparse(self.path).path
+        STATE["last_seen"] = time.time()
         if route == "/api/chat":
+            cancel_unload()
             text = (data.get("text") or "").strip()
             if data.get("stream"):
                 self.begin_stream()
@@ -526,11 +569,33 @@ class Handler(BaseHTTPRequestHandler):
                 F.state["study"] = None
                 F.state["study_subject"] = None
             self._send(200, json.dumps({"ok": True, "status": "Study mode off."}))
+        elif route == "/api/unload":
+            try:
+                grace = float(data.get("grace") or 0)
+            except (TypeError, ValueError):
+                grace = 0
+            with _lock:
+                if grace > 0 and STATE.get("model_loaded"):
+                    STATE["unload_at"] = time.time() + grace
+                    pending = True
+                else:
+                    F.unload_model()
+                    STATE["model_loaded"] = False
+                    STATE["unload_at"] = None
+                    pending = False
+            self._send(200, json.dumps({"ok": True, "pending": pending}))
         else:
             self._send(404, "not found", "text/plain; charset=utf-8")
 
     def log_message(self, *args):
         pass
+
+
+def watch_idle(stop):
+    """Release the GPU once the UI is quiet or a closed tab's grace period ends."""
+    while not stop.wait(5.0):
+        if reap(time.time()):
+            print("[body] released the GPU")
 
 
 def main():
@@ -545,7 +610,12 @@ def main():
         print("[tts] no engine - replies will be text only")
     if not os.environ.get("FRIDAY_NO_BROWSER"):
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
-    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    stop = threading.Event()
+    threading.Thread(target=watch_idle, args=(stop,), daemon=True).start()
+    try:
+        ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    finally:
+        stop.set()
 
 
 if __name__ == "__main__":

@@ -324,6 +324,16 @@ async function chatStream(text, onDelta) {
   return final;
 }
 
+/* A closed tab frees the GPU shortly; a reload cancels it when the page loads. */
+addEventListener('pagehide', () => {
+  try {
+    fetch('/api/unload', {
+      method: 'POST', headers: jsonHeaders(),
+      body: JSON.stringify({grace: 20}), keepalive: true,
+    });
+  } catch (e) {}
+});
+
 /* ---------- shared state ---------- */
 let uiState = 'idle', amp = 0, t = 0, DPR = 1, W = 0, H = 0;
 let speaking = false, busy = false, chatId = null, studyActive = null;

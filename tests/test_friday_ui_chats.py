@@ -76,6 +76,53 @@ def test_sse_frame_is_one_data_line(server):
     assert json.loads(frame[6:]) == {"type": "delta", "text": "a\nb"}
 
 
+def test_should_unload_only_when_loaded_and_idle(server, monkeypatch):
+    monkeypatch.setattr(server, "IDLE_UNLOAD", 60)
+
+    assert not server.should_unload(now=100, last=50, loaded=True)
+    assert server.should_unload(now=200, last=100, loaded=True)
+    assert not server.should_unload(now=200, last=100, loaded=False)
+
+
+def test_run_turn_uses_the_active_keep_alive(server, monkeypatch):
+    seen = {}
+
+    def stream(**kw):
+        seen.update(kw)
+        yield _Chunk()
+
+    monkeypatch.setattr(server.F, "chat_stream", stream)
+    server.open_chat(None)
+
+    server.run_turn("hi")
+
+    assert seen["keep_alive"] == server.ACTIVE_KEEP_ALIVE
+    assert server.STATE["model_loaded"] is True
+
+
+def test_reap_honours_a_tab_close_grace(server, monkeypatch):
+    released = []
+    monkeypatch.setattr(server.F, "unload_model", lambda: released.append(1))
+    server.STATE.update(model_loaded=True, unload_at=100.0)
+
+    assert server.reap(99.0) is False
+    assert released == []
+    assert server.reap(100.0) is True
+    assert released == [1]
+    assert server.STATE["model_loaded"] is False
+    assert server.STATE["unload_at"] is None
+
+
+def test_reap_forgets_a_grace_when_nothing_is_loaded(server, monkeypatch):
+    released = []
+    monkeypatch.setattr(server.F, "unload_model", lambda: released.append(1))
+    server.STATE.update(model_loaded=False, unload_at=0.0)
+
+    assert server.reap(10_000.0) is False
+    assert released == []
+    assert server.STATE["unload_at"] is None
+
+
 def test_open_chat_resumes_messages_and_summary(server):
     first = server.F.new_chat()
     server.F.append_message(first, "user", "remember the plan")
