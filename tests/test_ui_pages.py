@@ -39,3 +39,12 @@ def test_pages_can_attach_and_show_images(name):
     assert "const shotUrl = (name) =>" in html
     assert "encodeURIComponent(FRIDAY_TOKEN)" in html
 
+
+def test_orb_animation_is_capped_to_spare_the_igpu():
+    html = (ROOT / "friday_ui.html").read_text(encoding="utf-8")
+
+    assert "Math.min(devicePixelRatio || 1, 1.25)" in html
+    assert "const FRAME_MS = 33" in html and "const IDLE_FRAME_MS = 50" in html
+    assert "length: 18" in html
+    assert "uiState === 'idle' ? IDLE_FRAME_MS : FRAME_MS" in html
+

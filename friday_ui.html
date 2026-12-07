@@ -390,7 +390,7 @@ function resizeOrb() {
   const stage = $('stage');
   const size = Math.max(200, Math.min(440,
     Math.min(stage.clientWidth || innerWidth, stage.clientHeight || innerHeight) * 0.78));
-  DPR = Math.min(devicePixelRatio || 1, 2);
+  DPR = Math.min(devicePixelRatio || 1, 1.25);
   canvas.style.width = size + 'px';
   canvas.style.height = size + 'px';
   canvas.width = Math.round(size * DPR);
@@ -433,81 +433,87 @@ function targetAmp() {
   if (uiState === 'thinking') return 0.28 + 0.08 * Math.sin(t * 3);
   return 0.15 + 0.06 * Math.sin(t * 1.25);
 }
-const particles = Array.from({length: 26}, () => ({
+const particles = Array.from({length: 18}, () => ({
   a: Math.random() * Math.PI * 2,
   r: 0.56 + Math.random() * 0.40,
   s: 0.15 + Math.random() * 0.5,
   z: 0.4 + Math.random() * 0.6,
 }));
-function draw() {
-  if (!document.hidden) {
-    t += 0.016;
-    const target = targetAmp();
-    amp += (target - amp) * 0.14;
-    const [c1, c2] = colors();
-    const R = Math.min(W, H) / 2;
-    ctx.clearRect(0, 0, W, H);
-    ctx.save();
-    ctx.translate(W / 2, H / 2);
-    ctx.globalCompositeOperation = 'lighter';
-
-    // soft aura
-    const glow = ctx.createRadialGradient(0, 0, R * 0.04, 0, 0, R * 0.98);
-    glow.addColorStop(0, hexA(c1, 0.46 + amp * 0.34));
-    glow.addColorStop(0.45, hexA(c2, 0.22 + amp * 0.22));
-    glow.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
-
-    // orbiting particles
-    for (const p of particles) {
-      p.a += 0.0022 * p.s;
-      const pr = R * p.r * (1 + amp * 0.08);
-      const x = Math.cos(p.a) * pr, y = Math.sin(p.a) * pr * 0.94;
-      ctx.beginPath();
-      ctx.fillStyle = hexA(p.a % 2 < 1 ? c1 : c2, 0.24 + amp * 0.45 * p.z);
-      ctx.arc(x, y, (1.1 + p.z * 1.5) * DPR, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // concentric arcs
-    for (let k = 0; k < 3; k++) {
-      const rr = R * (0.50 + k * 0.13) * (1 + amp * 0.10);
-      ctx.beginPath();
-      ctx.strokeStyle = hexA(k % 2 ? c1 : c2, 0.34 - k * 0.08);
-      ctx.lineWidth = (2.4 - k * 0.55) * DPR;
-      const start = t * (0.55 + k * 0.4) + k * 1.7;
-      ctx.arc(0, 0, rr, start, start + Math.PI * (1.25 - k * 0.15));
-      ctx.stroke();
-    }
-
-    // dashed outer ring
-    ctx.save();
-    ctx.rotate(-t * 0.12);
-    ctx.beginPath();
-    ctx.setLineDash([3 * DPR, 9 * DPR]);
-    ctx.strokeStyle = hexA(c2, 0.22 + amp * 0.18);
-    ctx.lineWidth = 1.2 * DPR;
-    ctx.arc(0, 0, R * 0.86 * (1 + amp * 0.05), 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-
-    // core
-    const coreR = R * 0.31 * (1 + amp * 0.24);
-    const core = ctx.createRadialGradient(-coreR * 0.3, -coreR * 0.35, coreR * 0.08, 0, 0, coreR);
-    core.addColorStop(0, 'rgba(255,255,255,0.97)');
-    core.addColorStop(0.38, hexA(c1, 0.92));
-    core.addColorStop(1, hexA(c2, 0.22));
-    ctx.fillStyle = core;
-    ctx.beginPath(); ctx.arc(0, 0, coreR, 0, Math.PI * 2); ctx.fill();
-
-    ctx.fillStyle = 'rgba(255,255,255,' + (0.10 + amp * 0.14) + ')';
-    ctx.beginPath();
-    ctx.ellipse(-coreR * 0.28, -coreR * 0.32, coreR * 0.34, coreR * 0.22, -0.6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
+const FRAME_MS = 33;       // active: 30 fps
+const IDLE_FRAME_MS = 50;  // idle: 20 fps, enough for a slow glow
+let lastDraw = 0;
+function draw(now) {
   requestAnimationFrame(draw);
+  if (document.hidden) { lastDraw = 0; return; }
+  const frameMs = uiState === 'idle' ? IDLE_FRAME_MS : FRAME_MS;
+  if (now - lastDraw < frameMs) return;
+  const dt = Math.min(now - lastDraw, 100) / 1000;
+  lastDraw = now;
+  t += dt;
+  const target = targetAmp();
+  amp += (target - amp) * 0.14;
+  const [c1, c2] = colors();
+  const R = Math.min(W, H) / 2;
+  ctx.clearRect(0, 0, W, H);
+  ctx.save();
+  ctx.translate(W / 2, H / 2);
+  ctx.globalCompositeOperation = 'lighter';
+
+  // soft aura
+  const glow = ctx.createRadialGradient(0, 0, R * 0.04, 0, 0, R * 0.98);
+  glow.addColorStop(0, hexA(c1, 0.46 + amp * 0.34));
+  glow.addColorStop(0.45, hexA(c2, 0.22 + amp * 0.22));
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
+
+  // orbiting particles
+  for (const p of particles) {
+    p.a += 0.13 * p.s * dt;
+    const pr = R * p.r * (1 + amp * 0.08);
+    const x = Math.cos(p.a) * pr, y = Math.sin(p.a) * pr * 0.94;
+    ctx.beginPath();
+    ctx.fillStyle = hexA(p.a % 2 < 1 ? c1 : c2, 0.24 + amp * 0.45 * p.z);
+    ctx.arc(x, y, (1.1 + p.z * 1.5) * DPR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // concentric arcs
+  for (let k = 0; k < 3; k++) {
+    const rr = R * (0.50 + k * 0.13) * (1 + amp * 0.10);
+    ctx.beginPath();
+    ctx.strokeStyle = hexA(k % 2 ? c1 : c2, 0.34 - k * 0.08);
+    ctx.lineWidth = (2.4 - k * 0.55) * DPR;
+    const start = t * (0.55 + k * 0.4) + k * 1.7;
+    ctx.arc(0, 0, rr, start, start + Math.PI * (1.25 - k * 0.15));
+    ctx.stroke();
+  }
+
+  // dashed outer ring
+  ctx.save();
+  ctx.rotate(-t * 0.12);
+  ctx.beginPath();
+  ctx.setLineDash([3 * DPR, 9 * DPR]);
+  ctx.strokeStyle = hexA(c2, 0.22 + amp * 0.18);
+  ctx.lineWidth = 1.2 * DPR;
+  ctx.arc(0, 0, R * 0.86 * (1 + amp * 0.05), 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // core
+  const coreR = R * 0.31 * (1 + amp * 0.24);
+  const core = ctx.createRadialGradient(-coreR * 0.3, -coreR * 0.35, coreR * 0.08, 0, 0, coreR);
+  core.addColorStop(0, 'rgba(255,255,255,0.97)');
+  core.addColorStop(0.38, hexA(c1, 0.92));
+  core.addColorStop(1, hexA(c2, 0.22));
+  ctx.fillStyle = core;
+  ctx.beginPath(); ctx.arc(0, 0, coreR, 0, Math.PI * 2); ctx.fill();
+
+  ctx.fillStyle = 'rgba(255,255,255,' + (0.10 + amp * 0.14) + ')';
+  ctx.beginPath();
+  ctx.ellipse(-coreR * 0.28, -coreR * 0.32, coreR * 0.34, coreR * 0.22, -0.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 requestAnimationFrame(draw);
 
