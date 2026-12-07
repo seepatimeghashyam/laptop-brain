@@ -146,8 +146,8 @@ def test_run_turn_clears_the_previous_taint(server, monkeypatch):
 
 def test_open_chat_resumes_messages_and_summary(server):
     first = server.F.new_chat()
-    server.F.append_message(first, "user", "remember the plan")
-    server.F.append_message(first, "assistant", "noted")
+    first["messages"] = [{"role": "user", "content": "remember the plan"},
+                         {"role": "assistant", "content": "noted"}]
     first["summary"] = "we made a plan"
     server.F.save_chat(first)
 
@@ -160,9 +160,11 @@ def test_open_chat_resumes_messages_and_summary(server):
 
 def test_switching_chats_keeps_each_history_separate(server):
     a = server.F.new_chat()
-    server.F.append_message(a, "user", "chat A")
+    a["messages"] = [{"role": "user", "content": "chat A"}]
+    server.F.save_chat(a)
     b = server.F.new_chat()
-    server.F.append_message(b, "user", "chat B")
+    b["messages"] = [{"role": "user", "content": "chat B"}]
+    server.F.save_chat(b)
 
     server.open_chat(a["id"])
     assert server.STATE["messages"][-1]["content"] == "chat A"

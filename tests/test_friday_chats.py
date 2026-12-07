@@ -12,10 +12,14 @@ def test_new_chat_is_saved_and_listed(friday):
     assert rows[0]["title"] == "New chat"
 
 
-def test_append_and_reload_roundtrip(friday):
+def test_messages_survive_save_and_load(friday):
     chat = friday.new_chat()
-    friday.append_message(chat, "user", "explain eigenvectors")
-    friday.append_message(chat, "assistant", "A vector that keeps its direction.")
+    chat["messages"] = [
+        {"role": "user", "content": "explain eigenvectors"},
+        {"role": "assistant", "content": "A vector that keeps its direction."},
+    ]
+    chat["title"] = friday.auto_title(chat["messages"])
+    friday.save_chat(chat)
 
     loaded = friday.load_chat(chat["id"])
 
@@ -24,10 +28,9 @@ def test_append_and_reload_roundtrip(friday):
 
 
 def test_auto_title_truncates(friday):
-    chat = friday.new_chat()
-    friday.append_message(chat, "user", "a" * 120)
+    title = friday.auto_title([{"role": "user", "content": "a" * 120}])
 
-    assert len(friday.load_chat(chat["id"])["title"]) == 51  # 48 + "..."
+    assert len(title) == 51  # 48 + "..."
 
 
 def test_rename_chat(friday):
@@ -56,9 +59,12 @@ def test_chats_are_listed_newest_first(friday):
 
 
 def test_search_chats_finds_resumed_conversation(friday):
-    chat = friday.new_chat()
-    friday.append_message(chat, "user", "how do eigenvalues work")
-    friday.append_message(chat, "assistant", "They scale an eigenvector.")
+    chat = friday.new_chat("Linear algebra")
+    chat["messages"] = [
+        {"role": "user", "content": "how do eigenvalues work"},
+        {"role": "assistant", "content": "They scale an eigenvector."},
+    ]
+    friday.save_chat(chat)
 
     out = friday.search_chats("eigenvalues")
 

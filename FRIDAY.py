@@ -1200,7 +1200,7 @@ def memory_forget(target):
 
 def memory_search(query, k=6):
     """Rank memories by keyword overlap, tags, recency, and pinning (no network needed)."""
-    items = _mem_load()
+    items = memory_all()
     if not items:
         return []
     now = time.time()
@@ -1267,7 +1267,7 @@ def memory_all():
 
 
 def memory_stats():
-    items = _mem_load()
+    items = memory_all()
     pinned = sum(1 for it in items if it.get("pinned"))
     tags = sorted({t for it in items for t in (it.get("tags") or [])})
     avg = (sum(float(it.get("importance", 0)) for it in items) / len(items)) if items else 0
@@ -1276,7 +1276,7 @@ def memory_stats():
 
 
 def read_memory():
-    items = _mem_load()
+    items = memory_all()
     if not items:
         memory_add(f"User: {USER_NAME}", tags=["core"], source="init", pinned=True)
     try:
@@ -1400,16 +1400,6 @@ def auto_title(messages):
             text = " ".join(m["content"].split())
             return text[:48] + ("..." if len(text) > 48 else "")
     return "New chat"
-
-
-def append_message(chat, role, content, **extra):
-    entry = {"role": role, "content": content}
-    entry.update(extra)
-    chat.setdefault("messages", []).append(entry)
-    if chat.get("title") in (None, "", "New chat"):
-        chat["title"] = auto_title(chat["messages"])
-    save_chat(chat)
-    return entry
 
 
 # ---------------------------------------------------------------- vision
