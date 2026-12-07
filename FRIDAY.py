@@ -1417,10 +1417,13 @@ _IMAGE_PATH_RX = re.compile(
     r"""["']([^"']+?\.(?:png|jpe?g|webp|gif|bmp))["']|"""
     r"""(\S+?\.(?:png|jpe?g|webp|gif|bmp))\b""", re.I)
 _SCREEN_RX = re.compile(
-    r"\b(?:my|the|this)\s+(?:screen|display|desktop)\b|\bscreen ?shot\b|\bscreenshot\b|"
-    r"\bwhat(?:'s| is) (?:on|showing on) (?:my|the) screen\b|"
+    r"\bscreen ?shot\b|\bscreenshot\b|"
+    r"\bwhat(?:'s| is) (?:on|showing on) (?:my|the|this) (?:screen|display|desktop)\b|"
     r"\bwhat am i (?:looking at|seeing)\b|"
-    r"\b(?:look at|read|see|check) (?:my|this|the) screen\b", re.I)
+    r"\b(?:look at|read|see|check|describe|summari[sz]e|show me) "
+    r"(?:my|this|the) (?:screen|display|desktop)\b|"
+    r"\b(?:my|the|this) (?:screen|display|desktop) "
+    r"(?:right now|now|currently|at the moment)\b", re.I)
 
 
 def find_image_path(text, base=None):
@@ -1455,9 +1458,29 @@ def read_image(path):
         size = p.stat().st_size
         if size > MAX_IMAGE_BYTES:
             return b"", "", f"Image is {size / 2**20:.1f} MB; the limit is {MAX_IMAGE_BYTES // 2**20} MB."
-        return p.read_bytes(), p.name, ""
+        data = p.read_bytes()
+        if not looks_like_image(data, p.suffix):
+            return b"", "", f"That file is not a valid {p.suffix.lower()} image: {p.name}"
+        return data, p.name, ""
     except Exception as e:
         return b"", "", f"Could not read image: {e}"
+
+
+def looks_like_image(data, suffix):
+    """Check the file signature so a renamed blob is not sent to the vision model."""
+    data = data or b""
+    suffix = str(suffix or "").lower()
+    if suffix == ".png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if suffix in (".jpg", ".jpeg"):
+        return data.startswith(b"\xff\xd8\xff")
+    if suffix == ".gif":
+        return data.startswith((b"GIF87a", b"GIF89a"))
+    if suffix == ".bmp":
+        return data.startswith(b"BM")
+    if suffix == ".webp":
+        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    return False
 
 
 def save_attachment(data, name="upload.png"):
@@ -1467,6 +1490,8 @@ def save_attachment(data, name="upload.png"):
     stem = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(name or "upload.png").name).strip("-") or "upload.png"
     if Path(stem).suffix.lower() not in IMAGE_EXTS:
         stem += ".png"
+    if not looks_like_image(data, Path(stem).suffix):
+        raise ValueError(f"not a valid {Path(stem).suffix.lower()} image")
     fname = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}-{stem[:80]}"
     UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     _atomic_write_bytes(UPLOADS_DIR / fname, data)
@@ -1485,6 +1510,32 @@ def image_bytes(name):
     except OSError:
         pass
     return b""
+
+
+def prune_uploads(days=30, now=None):
+    """Delete old attachments no saved chat refers to; returns how many went."""
+    if not UPLOADS_DIR.is_dir():
+        return 0
+    referenced = set()
+    for path in CHATS_DIR.glob("*.json") if CHATS_DIR.is_dir() else ():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        for msg in data.get("messages") or []:
+            if isinstance(msg, dict) and msg.get("image"):
+                referenced.add(Path(str(msg["image"])).name)
+    cutoff = (now if now is not None else time.time()) - days * 86400
+    removed = 0
+    for path in UPLOADS_DIR.iterdir():
+        try:
+            if (path.is_file() and path.name not in referenced
+                    and path.stat().st_mtime < cutoff):
+                path.unlink()
+                removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 def expand_images(messages):
@@ -1547,7 +1598,7 @@ def grab_screen():
         return None, f"screen capture failed: {e}"
 
 
-def attach_screen(text=""):
+def attach_screen():
     """Grab the screen and return (attachment name, label, error)."""
     path, err = grab_screen()
     if err:
@@ -1562,11 +1613,12 @@ def attach_screen(text=""):
     return save_attachment(data, name), name, ""
 
 
-def auto_image_for(text):
+def auto_image_for(text, on_screen=None):
     """Attach a named image, or the screen when asked about it.
 
     Returns (attachment name, label, error). An error is only set for an
-    explicit screen request that could not be captured.
+    explicit screen request that could not be captured, or a bad image file.
+    on_screen runs just before a capture so callers can show progress.
     """
     found = find_image_path(text)
     if found is not None:
@@ -1575,7 +1627,9 @@ def auto_image_for(text):
             return "", "", err
         return save_attachment(data, name), name, ""
     if needs_screen(text):
-        return attach_screen(text)
+        if on_screen:
+            on_screen()
+        return attach_screen()
     return "", "", ""
 
 
@@ -2290,7 +2344,8 @@ def context_message(messages=None, study=None, summary=None):
 def system_prompt():
     """Stable system block: identical bytes every turn so Ollama's prefix cache hits."""
     persona = read_persona()
-    return f"""{persona}
+    about = f"\n\nWhat you know about {USER_NAME}: {USER_NOTE}" if USER_NOTE else ""
+    return f"""{persona}{about}
 
 You are {NAME} - the mind of this laptop, not a chatbot sitting inside it.
 The machine is your body: its screen is how you look out, its speakers are your voice,
@@ -2619,19 +2674,11 @@ def main():
                          "What is on my screen right now? Summarise what is visible "
                          "and read any important text.")
         else:
-            found = find_image_path(user_text)
-            if found is not None:
-                data, image_label, err = read_image(found)
-                if err:
-                    print(err)
-                    continue
-                image_name = save_attachment(data, image_label)
-            elif needs_screen(user_text):
-                print("(looking at your screen...) ", end="", flush=True)
-                image_name, image_label, err = attach_screen()
-                if err:
-                    print(f"\n{err}")
-                    continue
+            image_name, image_label, err = auto_image_for(
+                user_text, lambda: print("(looking at your screen...) ", end="", flush=True))
+            if err:
+                print(f"\n{err}")
+                continue
 
         if user_text.startswith("/"):
             handle_slash(user_text)

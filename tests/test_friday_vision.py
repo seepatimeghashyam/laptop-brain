@@ -1,5 +1,7 @@
 """FRIDAY vision: local image attachments, screen requests, and model payloads."""
 
+import os
+
 import pytest
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"fake-pixels"
@@ -39,6 +41,18 @@ def test_read_image_checks_type_size_and_presence(friday, tmp_path, monkeypatch)
 
     monkeypatch.setattr(friday, "MAX_IMAGE_BYTES", 4)
     assert "limit is" in friday.read_image(p)[2]
+
+
+def test_read_image_rejects_a_renamed_blob(friday, tmp_path):
+    fake = tmp_path / "fake.png"
+    fake.write_bytes(b"this is not a png")
+
+    assert "not a valid .png image" in friday.read_image(fake)[2]
+
+
+def test_save_attachment_rejects_a_renamed_blob(friday):
+    with pytest.raises(ValueError, match="not a valid"):
+        friday.save_attachment(b"not an image", "fake.png")
 
 
 def test_save_attachment_sanitizes_name_and_roundtrips(friday):
@@ -97,9 +111,21 @@ def test_needs_screen_matches_visible_screen_requests(friday, text):
     "write a screenplay",
     "summarise this pdf",
     "what is the capital of Japan",
+    "what is my screen resolution",
+    "change the display settings",
+    "the screen brightness is low",
 ])
 def test_needs_screen_ignores_unrelated_text(friday, text):
     assert not friday.needs_screen(text)
+
+
+@pytest.mark.parametrize("text", [
+    "describe this screen",
+    "what's on my display",
+    "show me the screen",
+])
+def test_needs_screen_matches_more_visual_phrasings(friday, text):
+    assert friday.needs_screen(text)
 
 
 def test_auto_image_for_attaches_a_named_file(friday, tmp_path, monkeypatch):
@@ -114,6 +140,38 @@ def test_auto_image_for_attaches_a_named_file(friday, tmp_path, monkeypatch):
 
 def test_auto_image_for_is_quiet_when_nothing_is_attached(friday):
     assert friday.auto_image_for("just chat with me") == ("", "", "")
+
+
+def test_auto_image_for_reports_before_screen_capture(friday, monkeypatch):
+    seen = []
+    monkeypatch.setattr(friday, "find_image_path", lambda text: None)
+    monkeypatch.setattr(friday, "needs_screen", lambda text: True)
+    monkeypatch.setattr(friday, "attach_screen", lambda: ("screen.png", "screen.png", ""))
+
+    out = friday.auto_image_for("look at my screen", lambda: seen.append("capturing"))
+
+    assert out == ("screen.png", "screen.png", "") and seen == ["capturing"]
+
+
+def test_prune_uploads_keeps_referenced_and_recent_files(friday):
+    old = friday.save_attachment(PNG, "old.png")
+    keep = friday.save_attachment(PNG, "keep.png")
+    fresh = friday.save_attachment(PNG, "fresh.png")
+    chat = friday.new_chat()
+    chat["messages"] = [{"role": "user", "content": "look at this",
+                         "image": keep, "image_name": "keep.png"}]
+    friday.save_chat(chat)
+    now = 100 * 86400
+    for name, stamp in ((old, 0), (keep, 0), (fresh, now)):
+        path = friday.UPLOADS_DIR / name
+        os.utime(path, (stamp, stamp))
+
+    removed = friday.prune_uploads(days=30, now=now)
+
+    assert removed == 1
+    assert not (friday.UPLOADS_DIR / old).exists()
+    assert (friday.UPLOADS_DIR / keep).exists()
+    assert (friday.UPLOADS_DIR / fresh).exists()
 
 
 def test_system_prompt_tells_the_model_it_can_see(friday):

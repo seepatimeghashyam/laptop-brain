@@ -34,6 +34,7 @@ HTML_FILE = HERE / "friday_ui.html"
 SIMPLE_HTML_FILE = HERE / "simple_chat.html"
 MAX_SPEAK_CHARS = 2000
 DEFAULT_TTS_RATE = 175
+MAX_BODY_BYTES = 20 * 1024 * 1024  # a 12 MB image becomes ~16 MB of base64
 
 # SEC-1: a page on another site must not be able to drive the full agent.
 # A random token per launch is injected into the served HTML; every /api call
@@ -229,6 +230,15 @@ else:
     TTS_ENGINE = TTS()
 
 
+_TRACE_MARKER_RX = re.compile(r"<<<[^>]*>>>")
+
+
+def trace_line(result, limit=200):
+    """One clean line for the UI: no untrusted delimiters, no newlines."""
+    text = _TRACE_MARKER_RX.sub(" ", str(result or ""))
+    return " ".join(text.split())[:limit]
+
+
 def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label=""):
     """One full agent turn, reusing FRIDAY's tools + prompt. Returns (reply, trace).
 
@@ -242,19 +252,12 @@ def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label="
     F.state["tainted"] = False
     image = (image or "").strip()
     if not image:
-        found = F.find_image_path(user_text)
-        if found is not None:
-            data, image_label, err = F.read_image(found)
-            if not err:
-                image = F.save_attachment(data, image_label)
-        elif F.needs_screen(user_text):
+        image, image_label, err = F.auto_image_for(
+            user_text, lambda: on_status and on_status("looking at your screen..."))
+        if err:
             if on_status:
-                on_status("looking at your screen...")
-            image, image_label, err = F.attach_screen()
-            if err:
-                if on_status:
-                    on_status(err)
-                image = ""
+                on_status(err)
+            image = ""
     if on_status and F.AUTO_WEB and F.needs_web(user_text):
         on_status("searching the web...")
     F.auto_web_context(user_text)
@@ -339,7 +342,7 @@ def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label="
             else:
                 result = F.call_tool(name, args)
             first = next((ln for ln in str(result).splitlines() if ln.strip()), "")
-            trace.append({"tool": name, "result": first[:200]})
+            trace.append({"tool": name, "result": trace_line(first)})
             msgs.append({"role": "tool", "tool_name": name, "content": str(result)})
     STATE["messages"] = msgs
     STATE["summary"] = summary
@@ -537,7 +540,14 @@ class Handler(BaseHTTPRequestHandler):
             code = 415 if "Content-Type" in why else 403
             self._send(code, why, "text/plain; charset=utf-8")
             return
-        length = int(self.headers.get("Content-Length", 0) or 0)
+        try:
+            length = int(self.headers.get("Content-Length", 0) or 0)
+        except (TypeError, ValueError):
+            length = -1
+        if length < 0 or length > MAX_BODY_BYTES:
+            self.close_connection = True
+            self._send(413, "request body too large", "text/plain; charset=utf-8")
+            return
         raw = self.rfile.read(length) if length else b"{}"
         try:
             data = json.loads(raw or b"{}")
@@ -552,6 +562,8 @@ class Handler(BaseHTTPRequestHandler):
             image_label = (data.get("image_name") or "").strip()
             if image and not F.image_bytes(image):
                 image = ""
+            if not text and image:
+                text = "What is in this image? Be specific and only describe what is visible."
             if data.get("stream"):
                 self.begin_stream()
                 sink = DeltaSink(self)
@@ -620,7 +632,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if Path(name).suffix.lower() not in F.IMAGE_EXTS:
                 name = (Path(name).stem or "upload") + ".png"
-            fname = F.save_attachment(blob, name)
+            try:
+                fname = F.save_attachment(blob, name)
+            except ValueError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}))
+                return
             self._send(200, json.dumps({"ok": True, "name": fname, "label": Path(name).name,
                                         "url": f"/uploads/{fname}?t={TOKEN}"}))
         elif route == "/api/screen":
@@ -746,6 +762,12 @@ def watch_idle(stop):
 
 def main():
     F.read_memory()
+    try:
+        removed = F.prune_uploads()
+        if removed:
+            print(f"[uploads] pruned {removed} old attachment(s)")
+    except Exception as e:
+        print(f"[uploads] cleanup skipped: {e}")
     open_fresh_chat()
     url = f"http://{HOST}:{PORT}/"
     print(f"{F.NAME} orb UI: {url}")

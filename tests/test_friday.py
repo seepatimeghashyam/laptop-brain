@@ -40,6 +40,13 @@ def test_system_prompt_is_identical_between_turns(monkeypatch):
     assert "C:/one" not in first and "C:/two" not in second
 
 
+def test_system_prompt_uses_the_configured_user_note(monkeypatch):
+    monkeypatch.setattr(F, "read_persona", lambda: "persona text")
+    monkeypatch.setattr(F, "USER_NOTE", "CSE student at RVCE")
+
+    assert "CSE student at RVCE" in F.system_prompt()
+
+
 def test_clock_cwd_and_summary_live_in_the_volatile_message(monkeypatch):
     monkeypatch.setattr(F, "body_status", lambda: "CPU 1%")
     monkeypatch.setattr(F, "memory_context", lambda q="": "")
