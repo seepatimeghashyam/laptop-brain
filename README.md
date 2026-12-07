@@ -12,6 +12,10 @@ Two local, single-file AI agents that run on a modest laptop GPU through
 Both are plain Python (one file each) and share the same tool-calling core, so
 you can read the whole thing in an afternoon and hack it.
 
+**v2** adds local image and screen reading, private image attachments, a
+lighter orb, and a documented fix for laptops whose discrete GPU Ollama
+ignores.
+
 ```
 python JARVIS.py      # coding, in the terminal
 python friday_ui.py   # FRIDAY's orb + voice in your browser
@@ -176,7 +180,9 @@ python FRIDAY.py
 while thinking, and pulses while speaking. Push-to-talk with the mic button
 (Chrome/Edge), or just type. Replies stream into the bubble as the model writes
 them and are spoken with offline OS voices. `/chat` opens a chat-only page with
-a conversation rail.
+a conversation rail. The canvas is deliberately cheap: at most 30 fps while she
+is working and 20 fps while idle, a backing store capped at 1.25× device pixels,
+18 orbiting particles, and no drawing at all while the tab is hidden.
 
 While you are chatting the model stays resident for 10 minutes; after five quiet
 minutes — or shortly after you close the tab — the GPU is released automatically.
@@ -305,6 +311,11 @@ This is a full-access personal agent, not a sandbox, but the sharp edges are gua
   `run_command` and the edit tools are refused until the next user message;
   in the terminal you get a yes/no prompt, in the UI she asks you in chat.
   Project files stay trusted so normal read → edit loops are not interrupted.
+- **Images stay local.** Attachments are written under `.jarvis/uploads` and
+  served only through a token-checked route; nothing is uploaded anywhere.
+  File signatures are checked, not just extensions, and unreferenced
+  attachments older than 30 days are pruned at startup. A screen capture only
+  happens when you press 🖥, use `/screen`, or ask about the screen.
 - **No surprise commits.** Auto-commit is off by default and refuses files that
   were already dirty before the turn.
 - **No line-ending or encoding damage.** Edits write back the file's original
@@ -331,8 +342,9 @@ compression, the revision checklist, chat create/resume/rename/delete, memory
 add/dedupe/forget/migration/retrieval/importance, FRIDAY's
 placeholder guard/compaction, web result parsing and relevance filtering,
 automatic search cleanup/budget, image attachment validation and vision
-payloads, the repeated/plan-only reply guards, the UI
-chat layer, token streaming, idle unload, and TTS engine selection. CI is
+payloads, attachment pruning, the repeated/plan-only reply guards, the UI
+chat layer, token streaming, idle unload, the orb's frame/DPR budget, and TTS
+engine selection. CI is
 configured to run it on Windows and Linux (see `.github/workflows/ci.yml`).
 
 ---
