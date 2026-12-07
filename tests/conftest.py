@@ -23,6 +23,7 @@ def friday(tmp_path, monkeypatch):
     monkeypatch.setattr(F, "MEMORY_FILE", tmp_path / "memory.md")
     monkeypatch.setattr(F, "CHATS_DIR", data / "chats")
     monkeypatch.setattr(F, "STUDY_DIR", data / "study")
+    monkeypatch.setattr(F, "UPLOADS_DIR", data / "uploads")
     monkeypatch.setattr(F, "BACKUP_DIR", tmp_path / ".jarvis_backups")
     F._MEM_CACHE["items"] = None
     monkeypatch.setitem(F.state, "study", None)

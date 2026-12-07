@@ -10,6 +10,7 @@ What it is:
   * full FRIDAY agent loop behind it: files, PowerShell, web, memory, her real body sensors
   * binds to 127.0.0.1 only; nothing leaves the machine except a web search she chooses to run
 """
+import base64
 import hmac
 import json
 import os
@@ -22,7 +23,7 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import FRIDAY as F
 
@@ -40,6 +41,11 @@ DEFAULT_TTS_RATE = 175
 TOKEN = os.environ.get("FRIDAY_TOKEN") or secrets.token_urlsafe(24)
 ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 ALLOWED_ORIGINS = {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}
+
+
+def upload_token_ok(query):
+    """Uploaded images load via <img>, which cannot send headers, so the token is a query arg."""
+    return hmac.compare_digest(parse_qs(query).get("t", [""])[0], TOKEN)
 
 
 def request_ok(method, path, headers):
@@ -223,23 +229,43 @@ else:
     TTS_ENGINE = TTS()
 
 
-def run_turn(user_text, on_delta=None, on_status=None):
+def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label=""):
     """One full agent turn, reusing FRIDAY's tools + prompt. Returns (reply, trace).
 
     on_delta, when given, receives text as the model produces it (used by the
     streaming UI endpoint). on_status announces slow work such as a web lookup.
     Without on_delta the turn still streams from Ollama, just without forwarding
-    the tokens anywhere.
+    the tokens anywhere. image names a saved attachment from /api/upload.
     """
     # Work on a copy so a failed turn never leaves a half-written conversation behind.
     # Compact first: the browser UI otherwise grows until the context overflows (F-2).
     F.state["tainted"] = False
+    image = (image or "").strip()
+    if not image:
+        found = F.find_image_path(user_text)
+        if found is not None:
+            data, image_label, err = F.read_image(found)
+            if not err:
+                image = F.save_attachment(data, image_label)
+        elif F.needs_screen(user_text):
+            if on_status:
+                on_status("looking at your screen...")
+            image, image_label, err = F.attach_screen()
+            if err:
+                if on_status:
+                    on_status(err)
+                image = ""
     if on_status and F.AUTO_WEB and F.needs_web(user_text):
         on_status("searching the web...")
     F.auto_web_context(user_text)
     msgs, summary = F.compact_with(list(STATE["messages"]), STATE.get("summary", ""))
     prior_answer = F.last_assistant_text(msgs)
-    msgs.append({"role": "user", "content": user_text})
+    entry = {"role": "user", "content": user_text}
+    if image:
+        entry["image"] = image
+        entry["image_name"] = image_label or image
+        F.state["tainted"] = True
+    msgs.append(entry)
     trace, final_text, seen = [], "", {}
     streamed = [False]
     nudges = []
@@ -470,6 +496,21 @@ class Handler(BaseHTTPRequestHandler):
         elif route == "/api/chat/current":
             chat = current_chat()
             self._send(200, json.dumps({"chat": chat}))
+        elif route.startswith("/uploads/"):
+            # <img> cannot send the auth header, so the token rides in the query.
+            name = unquote(route[len("/uploads/"):])
+            if not upload_token_ok(urlparse(self.path).query):
+                self._send(403, "missing or bad token", "text/plain; charset=utf-8")
+                return
+            blob = F.image_bytes(name)
+            if not blob:
+                self._send(404, "not found", "text/plain; charset=utf-8")
+            else:
+                ext = Path(name).suffix.lower()
+                mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                        ".webp": "image/webp", ".gif": "image/gif",
+                        ".bmp": "image/bmp"}.get(ext, "application/octet-stream")
+                self._send(200, blob, mime)
         elif route == "/api/study/list":
             study = F.state.get("study")
             self._send(200, json.dumps({
@@ -507,6 +548,10 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/chat":
             cancel_unload()
             text = (data.get("text") or "").strip()
+            image = (data.get("image") or "").strip()
+            image_label = (data.get("image_name") or "").strip()
+            if image and not F.image_bytes(image):
+                image = ""
             if data.get("stream"):
                 self.begin_stream()
                 sink = DeltaSink(self)
@@ -516,7 +561,8 @@ class Handler(BaseHTTPRequestHandler):
                                     "body": F.body_status()})
                         return
                     with _lock:
-                        reply, trace = run_turn(text, on_delta=sink, on_status=sink.status)
+                        reply, trace = run_turn(text, on_delta=sink, on_status=sink.status,
+                                                image=image, image_label=image_label)
                         chat = current_chat()
                     self.event({
                         "type": "done", "reply": reply, "trace": trace, "body": F.body_status(),
@@ -535,7 +581,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             with _lock:
                 try:
-                    reply, trace = run_turn(text)
+                    reply, trace = run_turn(text, image=image, image_label=image_label)
                 except Exception as e:
                     reply, trace = f"My brain slipped: {e}", []
                 chat = current_chat()
@@ -554,6 +600,35 @@ class Handler(BaseHTTPRequestHandler):
                 return
             audio, mime = out
             self._send(200, audio, mime)
+        elif route == "/api/upload":
+            name = (data.get("name") or "upload.png").strip()
+            raw = (data.get("data") or "").strip()
+            if "," in raw and raw.lower().startswith("data:"):
+                raw = raw.split(",", 1)[1]
+            try:
+                blob = base64.b64decode(raw, validate=True)
+            except Exception:
+                self._send(400, json.dumps({"ok": False, "error": "bad image data"}))
+                return
+            if not blob:
+                self._send(400, json.dumps({"ok": False, "error": "empty image"}))
+                return
+            if len(blob) > F.MAX_IMAGE_BYTES:
+                self._send(413, json.dumps({
+                    "ok": False,
+                    "error": f"image is larger than {F.MAX_IMAGE_BYTES // 2**20} MB"}))
+                return
+            if Path(name).suffix.lower() not in F.IMAGE_EXTS:
+                name = (Path(name).stem or "upload") + ".png"
+            fname = F.save_attachment(blob, name)
+            self._send(200, json.dumps({"ok": True, "name": fname, "label": Path(name).name,
+                                        "url": f"/uploads/{fname}?t={TOKEN}"}))
+        elif route == "/api/screen":
+            name, label, err = F.attach_screen()
+            self._send(200 if name else 500, json.dumps({
+                "ok": bool(name), "name": name, "label": label,
+                "url": f"/uploads/{name}?t={TOKEN}" if name else "",
+                "error": err}))
         elif route == "/api/reset":
             with _lock:
                 chat = reset()

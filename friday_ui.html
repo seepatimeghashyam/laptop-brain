@@ -106,6 +106,16 @@ button{font-family:inherit}
 .composerRow button.on{background:rgba(34,227,255,.16); border-color:rgba(34,227,255,.5); color:#9ff3ff}
 .composerRow button:disabled{opacity:.4; cursor:default}
 #send{background:linear-gradient(135deg,#2a4bd6,#6b3fd6); border-color:transparent}
+.attachPreview{display:none; align-items:center; gap:10px; padding:8px 10px; border-radius:12px;
+  background:rgba(110,168,255,.07); border:1px solid rgba(110,168,255,.22)}
+.attachPreview.show{display:flex}
+.attachPreview img{width:54px; height:54px; object-fit:cover; border-radius:8px}
+.attachPreview .meta{flex:1; min-width:0; font-size:12px; color:var(--dim);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.attachPreview button{width:28px; height:28px; border-radius:8px; cursor:pointer;
+  background:rgba(255,90,120,.12); border:1px solid rgba(255,90,120,.3); color:var(--fg)}
+.bubble img.shot{display:block; max-width:100%; max-height:340px; object-fit:contain;
+  border-radius:10px; margin-bottom:8px; cursor:zoom-in}
 #voiceSel{width:auto; max-width:150px; padding:0 8px; font-size:12px;
   background:rgba(110,168,255,.09); border:1px solid var(--line);
   color:var(--fg); border-radius:10px; height:42px; outline:none}
@@ -234,17 +244,21 @@ body.chat-hidden .hint{left:50%}
   </div>
   <div id="log"></div>
   <div id="composer">
+    <div class="attachPreview" id="attachPreview"></div>
     <div class="composerRow">
       <button id="mic" title="push to talk">🎙</button>
+      <button id="attach" title="attach an image">📎</button>
       <input id="inp" autocomplete="off" placeholder="Say something, or type…" />
       <button id="send" title="send">➤</button>
     </div>
     <div class="composerRow tools">
       <button id="btnStudy" title="study mode">🎓</button>
+      <button id="screenBtn" title="look at my screen">🖥</button>
       <select id="voiceSel" title="voice"></select>
       <button id="mute" class="on" title="voice on/off">🔊</button>
       <button id="reset" title="start a fresh chat">⟳</button>
     </div>
+    <input type="file" id="filePick" accept="image/*" hidden />
   </div>
 
   <!-- conversations panel -->
@@ -303,16 +317,20 @@ body.chat-hidden .hint{left:50%}
 const $ = (id) => document.getElementById(id);
 const FRIDAY_TOKEN = window.FRIDAY_TOKEN || '';
 const authHeaders = (extra) => Object.assign({'X-FRIDAY-Token': FRIDAY_TOKEN}, extra || {});
+const shotUrl = (name) => '/uploads/' + encodeURIComponent(name) +
+  '?t=' + encodeURIComponent(FRIDAY_TOKEN);
 const jsonHeaders = () => authHeaders({'Content-Type': 'application/json'});
 const post = (path, body) => fetch(path, {
   method: 'POST', headers: jsonHeaders(), body: JSON.stringify(body || {})
 }).then(r => r.json());
 
 /* Read /api/chat's SSE body, calling onDelta for each text chunk. */
-async function chatStream(text, onDelta, onStatus) {
+async function chatStream(text, onDelta, onStatus, image) {
+  const payload = {text, stream: true};
+  if (image) { payload.image = image.name; payload.image_name = image.label; }
   const r = await fetch('/api/chat', {
     method: 'POST', headers: jsonHeaders(),
-    body: JSON.stringify({text, stream: true}),
+    body: JSON.stringify(payload),
   });
   if (!r.ok || !r.body) throw new Error((await r.text()) || ('HTTP ' + r.status));
   const reader = r.body.getReader();
@@ -607,8 +625,9 @@ function renderChat(chat) {
   for (const m of msgs) {
     if (m.role !== 'user' && m.role !== 'assistant') continue;
     const text = (m.content || '').trim();
-    if (!text) continue;
-    addMsg(m.role === 'user' ? 'user' : 'bot', text);
+    if (!text && !m.image) continue;
+    const shownMsg = addMsg(m.role === 'user' ? 'user' : 'bot', text);
+    if (m.image) showShot(shownMsg.b, shotUrl(m.image), m.image_name || 'image');
     shown++;
   }
   setChatTitle(chat && chat.title);
@@ -811,11 +830,76 @@ function traceDetail(trace) {
     return x.tool + ': ' + text;
   }).join('\n');
 }
+let pendingImage = null;
+function showShot(bubble, src, label) {
+  const img = document.createElement('img');
+  img.className = 'shot';
+  img.src = src;
+  img.alt = label || 'image';
+  img.title = 'open full size';
+  img.onclick = () => window.open(src, '_blank');
+  bubble.prepend(img);
+}
+function setPendingImage(img) {
+  pendingImage = img;
+  const box = $('attachPreview');
+  box.innerHTML = '';
+  if (!img) { box.classList.remove('show'); return; }
+  box.appendChild(Object.assign(document.createElement('img'),
+    {src: img.url, alt: img.label || 'image'}));
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  meta.textContent = img.label || 'image attached';
+  const rm = document.createElement('button');
+  rm.textContent = '×';
+  rm.title = 'remove image';
+  rm.onclick = () => setPendingImage(null);
+  box.appendChild(meta); box.appendChild(rm);
+  box.classList.add('show');
+}
+async function uploadImage(file) {
+  if (!file || !String(file.type || '').startsWith('image/')) {
+    flash('That is not an image.');
+    return;
+  }
+  let data;
+  try {
+    data = await new Promise((res, rej) => {
+      const fr = new FileReader();
+      fr.onload = () => res(fr.result);
+      fr.onerror = rej;
+      fr.readAsDataURL(file);
+    });
+  } catch (e) { flash('Could not read that image.'); return; }
+  const d = await post('/api/upload', {name: file.name || 'pasted.png', data});
+  if (!d.ok) { flash(d.error || 'Could not attach that image.'); return; }
+  setPendingImage({name: d.name, label: d.label || file.name,
+                   url: d.url || shotUrl(d.name)});
+  $('inp').focus();
+}
+async function grabScreen() {
+  if (busy) return;
+  setState('thinking');
+  const d = await post('/api/screen', {});
+  if (!d.ok) {
+    flash(d.error || 'Screen capture failed.');
+    if (!busy) setState('idle');
+    return;
+  }
+  setPendingImage({name: d.name, label: 'screen capture',
+                   url: d.url || shotUrl(d.name)});
+  if (!busy) setState('idle');
+  $('inp').focus();
+}
 async function send(text) {
   text = (text || $('inp').value || '').trim();
-  if (!text || busy) return;
+  const shot = pendingImage;
+  if ((!text && !shot) || busy) return;
+  if (!text) text = 'What is in this image? Be specific and only describe what is visible.';
   $('inp').value = '';
-  addMsg('user', text);
+  const userMsg = addMsg('user', text);
+  if (shot) showShot(userMsg.b, shot.url, shot.label);
+  setPendingImage(null);
   busy = true; $('send').disabled = true; setState('thinking');
   const { wrap, b } = addMsg('bot', '…', true);
   let streamed = false, queued = '', raf = 0;
@@ -833,7 +917,7 @@ async function send(text) {
       if (!raf) raf = requestAnimationFrame(flush);
     }, (msg) => {
       if (!streamed) b.textContent = msg;
-    });
+    }, shot);
     if (raf) { cancelAnimationFrame(raf); flush(); }
     b.classList.remove('typing');
     // The server may discard a repeated draft and retry; trust its final text.
@@ -877,6 +961,22 @@ $('inp').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
 });
 $('mic').onclick = toggleMic;
+$('attach').onclick = () => $('filePick').click();
+$('filePick').onchange = (e) => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (f) uploadImage(f);
+};
+$('screenBtn').onclick = grabScreen;
+document.addEventListener('paste', (e) => {
+  const items = (e.clipboardData && e.clipboardData.items) || [];
+  for (const it of items) {
+    if (String(it.type || '').startsWith('image/')) {
+      const f = it.getAsFile();
+      if (f) { e.preventDefault(); uploadImage(f); return; }
+    }
+  }
+});
 $('mute').onclick = () => {
   voiceOn = !voiceOn;
   $('mute').classList.toggle('on', voiceOn);

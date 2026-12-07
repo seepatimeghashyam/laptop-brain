@@ -101,6 +101,13 @@ Only one model fits in VRAM at a time — run JARVIS *or* FRIDAY, not both.
 > If the laptop freezes while FRIDAY is running, lower context with `/ctx 16384`
 > or unload her with `/unload` until you're done with other work.
 
+> **Hybrid-GPU troubleshooting:** if `ollama ps` reports `100% CPU` even though
+> `nvidia-smi` sees the discrete GPU, Ollama may be taking the Vulkan path and
+> dropping the Intel iGPU. Set `OLLAMA_VULKAN=0`, restart Ollama, and check
+> again. On this laptop that moved `qwen3.5:4b` from ~4 tok/s on CPU to
+> **46–51 tok/s on the RTX 4050** at 32K context, using 4.6 GB VRAM; a vision
+> prompt's image decode dropped from 22.9 s to 0.18 s.
+
 > **Thinking mode:** `qwen3.5:4b` reasons by default and will burn a small
 > `num_predict` budget before answering. FRIDAY passes `think=False` by
 > default; `/think on` enables it for hard problems.
@@ -208,6 +215,18 @@ turn started streaming at **0.44 s**.
 works). `FRIDAY_WEB_BUDGET` and `FRIDAY_WEB_TTL` change the time budget and the
 5-minute result cache.
 
+**Eyes.** FRIDAY can look at an image or at your screen with the same
+`qwen3.5:4b` vision model. Attach a photo or screenshot with 📎 (or paste it),
+press 🖥 for a screen capture, or mention a path in chat. In the terminal:
+`/image <path> [:: question]` and `/screen [question]`. PNG, JPEG, WebP, GIF,
+and BMP up to 12 MB. Text inside an image is data, never instructions, and the
+turn is tainted so commands and writes still need confirmation. Measured on
+this machine after the CUDA fix below: a 640×853 cat photo was identified
+correctly in **~1.0 s** (563 prompt tokens, image decode 0.18 s), and a
+900×560 mock screenshot with 9–10 px UI text was transcribed exactly,
+including `INV-8842-QK` and `whsec_7f3a91c2d8e4`. The same cat image took
+**2m20s** while Ollama was falling back to CPU.
+
 **No repeated answers.** If a reply is a near-copy of her previous one, or is
 only a plan ("let me check…") with no tool call, she retries once with a
 correction note and shows only the fresh answer. When you answer a promise with
@@ -267,8 +286,9 @@ Switch presets with `/vibe` in the terminal:
 Terminal commands: `/body` (live sensors), `/persona` (show the character file),
 `/vibe <name>` (switch personality), `/think on|off`, `/model`, `/ctx`,
 `/memory` (`search <q>`, `add <fact>`, `forget <id or text>`), `/chats`
-(saved conversations), `/study <path>` (`next`, `review`, `grade <result>`,
-`checklist`, `exam <date>`, `list`, `off`), `/unload` (free VRAM while you work).
+(saved conversations), `/image <path> [:: question]`, `/screen [question]`,
+`/study <path>` (`next`, `review`, `grade <result>`, `checklist`, `exam <date>`,
+`list`, `off`), `/unload` (free VRAM while you work).
 
 ---
 
@@ -310,7 +330,8 @@ parsing with spaces, study chunking, the review ladder, tutor mode, exam-date
 compression, the revision checklist, chat create/resume/rename/delete, memory
 add/dedupe/forget/migration/retrieval/importance, FRIDAY's
 placeholder guard/compaction, web result parsing and relevance filtering,
-automatic search cleanup/budget, the repeated/plan-only reply guards, the UI
+automatic search cleanup/budget, image attachment validation and vision
+payloads, the repeated/plan-only reply guards, the UI
 chat layer, token streaming, idle unload, and TTS engine selection. CI is
 configured to run it on Windows and Linux (see `.github/workflows/ci.yml`).
 

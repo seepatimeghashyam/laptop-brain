@@ -24,3 +24,18 @@ def test_trace_shows_tool_names_not_raw_results(name):
     assert "function traceSummary(" in html
     assert "tr.textContent = 'used ' + traceSummary(d.trace);" in html
     assert "x.tool + ': ' + x.result" not in html
+
+
+@pytest.mark.parametrize("name", PAGES)
+def test_pages_can_attach_and_show_images(name):
+    html = (ROOT / name).read_text(encoding="utf-8")
+
+    assert 'id="attach"' in html and 'id="screenBtn"' in html
+    assert 'id="filePick"' in html and 'accept="image/*"' in html
+    assert "function showShot(" in html and "function uploadImage(" in html
+    assert "shotUrl(m.image)" in html
+    assert "payload.image = image.name" in html
+    # Uploads are fetched by <img>, so the token must ride in the URL.
+    assert "const shotUrl = (name) =>" in html
+    assert "encodeURIComponent(FRIDAY_TOKEN)" in html
+

@@ -46,3 +46,16 @@ def test_html_gets_the_token(tmp_path):
     out = ui._html_with_token(p)
     assert ui.TOKEN in out
     assert out.index("FRIDAY_TOKEN") < out.index("</head>")
+
+
+def test_uploaded_images_need_the_launch_token():
+    assert ui.upload_token_ok("t=" + ui.TOKEN)
+    assert not ui.upload_token_ok("t=wrong")
+    assert not ui.upload_token_ok("")
+
+
+def test_uploads_are_outside_the_header_auth_route():
+    # <img src> cannot set X-FRIDAY-Token; the handler checks the query instead.
+    ok, _ = ui.request_ok("GET", "/uploads/x.png?t=" + ui.TOKEN, HOST)
+    assert ok
+
