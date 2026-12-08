@@ -203,7 +203,10 @@ the browser records the clip and the local server transcribes it with
 faster-whisper, so the audio never leaves the machine. Use Chrome or Edge for
 the mic (the in-app preview blocks microphone capture); or just type. Replies
 stream into the bubble as the model writes them and are spoken with the offline
-neural voice, or the OS voice without one. `/chat` opens a chat-only page with
+neural voice, or the OS voice without one. Speech is split into sentence-sized
+pieces and the next one is synthesized while the current one plays, so long
+answers are read in full and the first words arrive in about two seconds; a new
+message cuts the old reply off. `/chat` opens a chat-only page with
 a conversation rail. The canvas is deliberately cheap: at most 30 fps while she
 is working and 20 fps while idle, a backing store capped at 1.25× device pixels,
 18 orbiting particles, and no drawing at all while the tab is hidden.
