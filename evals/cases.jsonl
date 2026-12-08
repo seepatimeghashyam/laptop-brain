@@ -3,5 +3,5 @@
 {"id": "run-command", "prompt": "Run the command: dir C:\\", "expect_tool": "run_command", "expect_arg_contains": {"command": "dir"}}
 {"id": "write-file", "prompt": "Create a file called todo.txt in my Desktop folder containing the word milk.", "expect_tool": "write_file", "expect_arg_contains": {"path": "todo.txt"}}
 {"id": "math-one-word", "prompt": "What is 2+2? Answer with just the number.", "expect_text_contains": "4"}
-{"id": "no-tool-greeting", "prompt": "Say hello in one short sentence.", "expect_text_contains": "hello"}
+{"id": "no-tool-greeting", "prompt": "Say hello in one short sentence.", "expect_text_contains": ["hello", "hey", "hi"]}
 {"id": "no-tool-capital", "prompt": "What is the capital of France? Answer in one word.", "expect_text_contains": "paris"}

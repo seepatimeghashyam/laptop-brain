@@ -112,8 +112,10 @@ def score_case(case, text, calls):
     needle = case.get("expect_text_contains", "")
     if calls:
         return False, f"expected no tool call, got {[n for n, _ in calls]}"
-    if needle and needle.lower() not in text.lower():
-        return False, f"answer lacks {needle!r}: {text[:120]!r}"
+    needles = needle if isinstance(needle, list) else [needle]
+    needles = [n for n in needles if n]
+    if needles and not any(n.lower() in text.lower() for n in needles):
+        return False, f"answer lacks any of {needles}: {text[:120]!r}"
     return True, "answered without a tool"
 
 

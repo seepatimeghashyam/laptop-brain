@@ -44,6 +44,16 @@ def test_plain_answer_is_scored_by_text():
     assert result["passed"] is True
 
 
+def test_text_assertion_accepts_any_of_a_list():
+    client = E.FakeClient([{"text": "Hey there."}])
+    case = {"id": "x", "prompt": "greet",
+            "expect_text_contains": ["hello", "hey", "hi"]}
+
+    result = E.run_case(client, case)
+
+    assert result["passed"] is True
+
+
 def test_a_tool_call_fails_a_text_only_case():
     client = E.FakeClient([{"tool_calls": [("run_command", {"command": "echo 4"})]}])
     case = {"id": "x", "prompt": "2+2", "expect_text_contains": "4"}
