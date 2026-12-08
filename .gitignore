@@ -31,3 +31,4 @@ models/
 *.wav
 .tts_tmp.wav
 kokoro_test.wav
+evals/ctx_bench_results.json
