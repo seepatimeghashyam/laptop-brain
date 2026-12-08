@@ -50,8 +50,6 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
-import ollama
-
 try:
     import docs
 except Exception:  # keep the single-file agent usable if docs.py is absent
@@ -101,7 +99,40 @@ state = {"cwd": Path.home(), "confirm": False, "speak": False,
          "model": MODEL, "ctx": NUM_CTX, "summary": "",
          "think": False, "think_ok": True, "prompt_tokens": 0, "eval_tokens": 0,
          "study": None, "study_subject": None, "tainted": False, "ui": False}
-client = ollama.Client(host="http://localhost:11434")
+
+
+class _LazyClient:
+    """Importing ollama costs ~3 s here, so pay it on the first real request."""
+
+    def __init__(self, host):
+        self._host = host
+        self._inner = None
+
+    def _connect(self):
+        if self._inner is None:
+            import ollama
+            self._inner = ollama.Client(host=self._host)
+        return self._inner
+
+    def __getattr__(self, name):
+        return getattr(self._connect(), name)
+
+
+client = _LazyClient("http://localhost:11434")
+
+_OLLAMA_ERRORS = None
+
+
+def ollama_errors():
+    """(ResponseError, TypeError), resolved lazily so imports stay fast."""
+    global _OLLAMA_ERRORS
+    if _OLLAMA_ERRORS is None:
+        try:
+            import ollama
+            _OLLAMA_ERRORS = (ollama.ResponseError,)
+        except Exception:
+            _OLLAMA_ERRORS = ()
+    return _OLLAMA_ERRORS + (TypeError,)
 
 
 # ---------------------------------------------------------------- helpers
@@ -2704,7 +2735,7 @@ def chat_once(**kw):
             if getattr(r, "eval_count", None):
                 state["eval_tokens"] = r.eval_count
             return r
-        except (ollama.ResponseError, TypeError) as e:
+        except ollama_errors() as e:
             if attempt == 0 and state["think_ok"] and "think" in str(e).lower():
                 state["think_ok"] = False
                 continue
@@ -2726,7 +2757,7 @@ def chat_stream(**kw):
                 sent += 1
                 yield chunk
             return
-        except (ollama.ResponseError, TypeError) as e:
+        except ollama_errors() as e:
             if (attempt == 0 and not sent and state["think_ok"]
                     and "think" in str(e).lower()):
                 state["think_ok"] = False
@@ -2869,7 +2900,7 @@ def stream_reply(messages, extra=""):
                     state["eval_tokens"] = chunk.eval_count
             printer.finish()
             return text, native
-        except (ollama.ResponseError, TypeError) as e:
+        except ollama_errors() as e:
             if attempt == 0 and state["think_ok"] and "think" in str(e).lower():
                 state["think_ok"] = False
                 continue

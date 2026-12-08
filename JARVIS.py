@@ -48,8 +48,6 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, unquote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
-import ollama
-
 # ---------------------------------------------------------------- config
 NAME = "JARVIS"
 MODEL = "qwen2.5-coder:7b"
@@ -100,7 +98,26 @@ state = {"root": Path.cwd(), "confirm": False, "speak": False, "model": MODEL, "
          "web_on": False, "sys_on": False, "last_user": "", "last_urls": [], "best_of_n": BEST_OF_N,
          "auto_commit": AUTO_COMMIT, "dirty_before": set(), "tainted": False, "test_on": True,
          "debug": False, "prompt_tokens": 0, "eval_tokens": 0, "study": None}
-client = ollama.Client(host="http://localhost:11434")
+
+
+class _LazyClient:
+    """Importing ollama costs ~3 s here, so pay it on the first real request."""
+
+    def __init__(self, host):
+        self._host = host
+        self._inner = None
+
+    def _connect(self):
+        if self._inner is None:
+            import ollama
+            self._inner = ollama.Client(host=self._host)
+        return self._inner
+
+    def __getattr__(self, name):
+        return getattr(self._connect(), name)
+
+
+client = _LazyClient("http://localhost:11434")
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
