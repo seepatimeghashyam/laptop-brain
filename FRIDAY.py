@@ -2407,14 +2407,16 @@ WEB_BUDGET = float(os.environ.get("FRIDAY_WEB_BUDGET", "20"))
 WEB_CACHE_TTL = float(os.environ.get("FRIDAY_WEB_TTL", "300"))
 _WEB_CACHE = {"key": None, "text": "", "at": 0.0}
 _STRONG_WEB = re.compile(
-    r"\b(?:latest|today|tonight|breaking|news|weather|forecast|price|prices|cost|costs|"
-    r"stock|stocks|score|scores|who won|release date|net worth|population|right now|"
+    r"\b(?:latest|today|tonight|breaking|weather|forecast|price|prices|"
+    r"stock|stocks|who won|release date|net worth|population|right now|"
     r"at the moment|as of|this (?:week|month|year)|yesterday|tomorrow|election|"
     r"out yet|available yet)\b"
+    r"|\b(?:latest|breaking|today'?s) news\b|\bnews (?:today|headlines)\b"
     r"|\bwho (?:is|'s) the (?:ceo|president|prime minister|head|leader|owner)\b"
     r"|\b(?:ceo|prime minister|president) of\b"
-    r"|\bhow much (?:is|are|does|do)\b"
-    r"|\b20(?:2[4-9]|3\d)\b", re.I)
+    r"|\bhow much (?:is|are|does|do)\b(?!\s*(?:\d+\s*[-+*/]\s*\d+|left|time|long|far|many)\b)"
+    r"|\b(?:what does|how much does)\b.*\bcost\b"
+    r"|\b(?:what(?:'s| is) the score|score of the (?:game|match))\b", re.I)
 _WEAK_WEB = re.compile(
     r"\b(?:current|currently|recent|recently|live|released|update|updates|newest|"
     r"new version|still|changed)\b", re.I)

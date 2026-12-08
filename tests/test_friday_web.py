@@ -79,6 +79,35 @@ def test_needs_web(text, expected):
     assert F.needs_web(text) is expected
 
 
+@pytest.mark.parametrize("text", [
+    "explain the cost of a hash collision",
+    "the cost of living in 2020",
+    "what is a good score in bowling",
+    "the score was 3 to 2",
+    "summarize the news article I pasted",
+    "list the years in this file",
+    "what is 2 + 2",
+    "how many countries are in the EU",
+    "explain the difference between TCP and UDP",
+])
+def test_needs_web_ignores_bare_cost_score_news_and_years(text):
+    import FRIDAY as F
+
+    assert F.needs_web(text) is False
+
+
+@pytest.mark.parametrize("text", [
+    "how much does a PS5 Pro cost",
+    "what's the score of the game",
+    "any breaking news",
+    "today's news headlines",
+])
+def test_needs_web_keeps_time_sensitive_phrasings(text):
+    import FRIDAY as F
+
+    assert F.needs_web(text) is True
+
+
 def test_web_search_uses_yahoo_first(monkeypatch):
     import FRIDAY as F
 
