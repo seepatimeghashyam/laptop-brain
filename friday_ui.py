@@ -435,6 +435,17 @@ def _html_with_token(path):
     return snippet + html
 
 
+SECURITY_HEADERS = (
+    ("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'none'"),
+    ("X-Frame-Options", "DENY"),
+)
+
+
+def _add_security_headers(handler):
+    for name, value in SECURITY_HEADERS:
+        handler.send_header(name, value)
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype="application/json; charset=utf-8"):
         data = body.encode("utf-8") if isinstance(body, str) else body
@@ -444,6 +455,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        _add_security_headers(self)
         self.end_headers()
         self.wfile.write(data)
 
@@ -456,6 +468,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Accel-Buffering", "no")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        _add_security_headers(self)
         self.end_headers()
 
     def event(self, obj):

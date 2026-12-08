@@ -1,5 +1,7 @@
 """SEC-1: the local UI must not be drivable by a random web page."""
 
+import io
+
 import friday_ui as ui
 
 HOST = {"Host": "127.0.0.1:8765"}
@@ -58,4 +60,39 @@ def test_uploads_are_outside_the_header_auth_route():
     # <img src> cannot set X-FRIDAY-Token; the handler checks the query instead.
     ok, _ = ui.request_ok("GET", "/uploads/x.png?t=" + ui.TOKEN, HOST)
     assert ok
+
+
+class _HeaderRecorder:
+    def __init__(self):
+        self.headers = []
+        self.wfile = io.BytesIO()
+
+    def send_response(self, _code):
+        pass
+
+    def send_header(self, name, value):
+        self.headers.append((name, value))
+
+    def end_headers(self):
+        pass
+
+
+def test_normal_responses_carry_csp_and_frame_protection():
+    rec = _HeaderRecorder()
+
+    ui.Handler._send(rec, 200, "ok")
+
+    headers = dict(rec.headers)
+    assert headers["Content-Security-Policy"] == "frame-ancestors 'none'; base-uri 'none'"
+    assert headers["X-Frame-Options"] == "DENY"
+
+
+def test_streaming_responses_carry_csp_and_frame_protection():
+    rec = _HeaderRecorder()
+
+    ui.Handler.begin_stream(rec)
+
+    headers = dict(rec.headers)
+    assert headers["Content-Security-Policy"] == "frame-ancestors 'none'; base-uri 'none'"
+    assert headers["X-Frame-Options"] == "DENY"
 
