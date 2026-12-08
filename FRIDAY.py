@@ -63,6 +63,7 @@ MAX_TURNS_KEPT = 16
 MAX_FILE_BYTES = 1_000_000
 MAX_TOOL_CHARS = 6000           # cap on tool output fed back to the model
 CMD_TIMEOUT = 120
+IS_WINDOWS = os.name == "nt"
 
 BASE_DIR = Path(__file__).resolve().parent
 MEMORY_FILE = BASE_DIR / "memory.md"
@@ -280,15 +281,27 @@ def write_file(path, content):
     return f"Wrote {len(content)} characters to {p}{backup}"
 
 
+def shell_argv(command):
+    """Build the argv for the platform shell. Kept in sync with JARVIS.py by hand."""
+    if IS_WINDOWS:
+        # PowerShell 5.1 has no && or ||. Prefer PowerShell 7 when installed;
+        # otherwise let cmd.exe handle the common "cd x && python y" form.
+        if ("&&" in command or "||" in command) and not shutil.which("pwsh"):
+            return ["cmd.exe", "/d", "/s", "/c", command]
+        exe = shutil.which("pwsh") or "powershell.exe"
+        return [exe, "-NoProfile", "-NonInteractive", "-Command",
+                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + command]
+    return ["bash", "-lc", command]
+
+
 def run_command(command, force=False):
     print(f"\n  $ {command}")
-    if not force and not ask_ok(f"Run PowerShell command?\n{command}"):
+    if not force and not ask_ok(f"Run command?\n{command}"):
         return "Cancelled by user."
     log(f"CMD {command}")
-    wrapped = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + command
     try:
         r = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", wrapped],
+            shell_argv(command),
             cwd=str(state["cwd"]), capture_output=True, text=True, check=False,
             encoding="utf-8", errors="replace", timeout=CMD_TIMEOUT)
         out = (r.stdout or "") + (("\n" + r.stderr) if r.stderr else "")
@@ -310,16 +323,35 @@ def save_memory(note):
     return saved + "\n[UNVERIFIED: agent-written; marked in recall until the user confirms it.]"
 
 
-def system_info():
-    lines = [f"OS: {platform.platform()}", f"Working dir: {state['cwd']}"]
+def _cpu_name():
+    """Best-effort CPU name without assuming a shell exists."""
+    if IS_WINDOWS:
+        try:
+            cpu = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-Command",
+                 "(Get-CimInstance Win32_Processor).Name"],
+                capture_output=True, text=True, check=False, timeout=10).stdout.strip()
+            if cpu:
+                return cpu
+        except Exception:
+            pass
+    name = platform.processor().strip()
+    if name:
+        return name
     try:
-        cpu = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
-                              "(Get-CimInstance Win32_Processor).Name"],
-                             capture_output=True, text=True, check=False, timeout=10).stdout.strip()
-        if cpu:
-            lines.append(f"CPU: {cpu}")
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+            if line.lower().startswith("model name"):
+                return line.split(":", 1)[1].strip()
     except Exception:
         pass
+    return ""
+
+
+def system_info():
+    lines = [f"OS: {platform.platform()}", f"Working dir: {state['cwd']}"]
+    cpu = _cpu_name()
+    if cpu:
+        lines.append(f"CPU: {cpu}")
     try:
         import psutil
         vm = psutil.virtual_memory()
