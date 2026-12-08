@@ -300,7 +300,12 @@ def run_command(command, force=False):
 def save_memory(note):
     if not ask_ok(f"Save to memory?\n{note}"):
         return "Cancelled by user."
-    return memory_add(note, source="agent")
+    trust = "quarantined" if state.get("tainted") else "unverified"
+    saved = memory_add(note, source="agent", trust=trust)
+    if trust == "quarantined":
+        return (saved + "\n[QUARANTINED: saved but not active - excluded from recall "
+                "until the user confirms it.]")
+    return saved + "\n[UNVERIFIED: agent-written; marked in recall until the user confirms it.]"
 
 
 def system_info():
@@ -1090,10 +1095,19 @@ def mem_importance(text, tags=None, source="user", pinned=False, hits=0):
     return round(min(1.0, max(0.0, score)), 3)
 
 
-def _new_item(text, tags=None, source="user", pinned=False):
+def _default_trust(source):
+    """Old, user-authored, and migrated memories are trusted; agent writes are not."""
+    return "trusted" if str(source) in ("user", "init", "memory.md") else "unverified"
+
+
+def _new_item(text, tags=None, source="user", pinned=False, trust=None):
     text = " ".join((text or "").split())
-    return {"id": hashlib.sha1(text.lower().encode("utf-8")).hexdigest()[:10],
+    trust = trust or _default_trust(source)
+    # Trust is part of the id so a quarantined copy cannot collide with a trusted one.
+    ident = hashlib.sha1(f"{trust}\0{text.lower()}".encode("utf-8")).hexdigest()[:10]
+    return {"id": ident,
             "text": text, "tags": sorted(set(tags or [])), "source": source,
+            "trust": trust,
             "created": time.time(), "updated": time.time(),
             "hits": 0, "last_used": 0.0, "pinned": bool(pinned),
             "importance": mem_importance(text, tags, source, pinned)}
@@ -1121,8 +1135,11 @@ def _mem_write():
     _atomic_write(MEMORY_JSON, json.dumps({"items": items}, indent=1))
     lines = ["# Working Memory", ""]
     for it in items:
+        if it.get("trust") == "quarantined":
+            continue
         tag = f"  `{' '.join(it.get('tags') or [])}`" if it.get("tags") else ""
-        lines.append(f"- {it['text']}{tag}")
+        label = " [UNVERIFIED]" if it.get("trust") == "unverified" else ""
+        lines.append(f"- {it['text']}{tag}{label}")
     _atomic_write(MEMORY_FILE, "\n".join(lines).strip() + "\n")
 
 
@@ -1140,6 +1157,9 @@ def _mem_load(force=False):
         items = _mem_migrate()
     changed = False
     for it in items:
+        if "trust" not in it:
+            it["trust"] = _default_trust(it.get("source"))
+            changed = True
         if "importance" not in it:
             it["importance"] = mem_importance(
                 it.get("text"), it.get("tags"), it.get("source"),
@@ -1153,14 +1173,17 @@ def _mem_load(force=False):
     return items
 
 
-def memory_add(text, tags=None, source="user", pinned=False):
+def memory_add(text, tags=None, source="user", pinned=False, trust=None):
     """Add or merge a durable memory. Near-duplicates update instead of piling up."""
     text = " ".join((text or "").split())
     if len(text) < 3:
         return "ERROR: memory note is too short."
+    trust = trust or _default_trust(source)
     items = _mem_load()
     key = text.lower().strip(" .!")
     for it in items:
+        if it.get("trust") != trust:
+            continue  # never merge a quarantined note into a trusted one
         other = it["text"].lower().strip(" .!")
         if other == key or difflib.SequenceMatcher(None, other, key).ratio() > 0.92:
             it["updated"] = time.time()
@@ -1173,7 +1196,7 @@ def memory_add(text, tags=None, source="user", pinned=False):
                 it.get("pinned"), it.get("hits"))
             _mem_write()
             return f"Updated memory {it['id']}: {it['text']}"
-    it = _new_item(text, tags, source, pinned)
+    it = _new_item(text, tags, source, pinned, trust=trust)
     items.append(it)
     _mem_write()
     return f"Saved memory {it['id']}: {it['text']}"
@@ -1219,9 +1242,11 @@ def memory_forget(target, force=False):
     return "Forgot: " + "; ".join(it["text"][:80] for it in removed)
 
 
-def memory_search(query, k=6):
+def memory_search(query, k=6, include_quarantined=False):
     """Rank memories by keyword overlap, tags, recency, and pinning (no network needed)."""
     items = memory_all()
+    if not include_quarantined:
+        items = [it for it in items if it.get("trust") != "quarantined"]
     if not items:
         return []
     now = time.time()
@@ -1268,7 +1293,8 @@ def memory_context(query="", budget=1400):
         return ""
     lines, used = [], 0
     for it in hits:
-        line = f"- {it['text']}"
+        label = "[UNVERIFIED] " if it.get("trust") == "unverified" else ""
+        line = f"- {label}{it['text']}"
         if used + len(line) > budget:
             break
         lines.append(line)
@@ -1277,10 +1303,38 @@ def memory_context(query="", budget=1400):
 
 
 def memory_search_text(query):
-    hits = memory_search(query, k=8)
+    hits = memory_search(query, k=8, include_quarantined=True)
     if not hits:
         return f"No memories matched '{query}'."
-    return "\n".join(f"- [{it['id']}] {it['text']}" for it in hits)
+    out = []
+    for it in hits:
+        trust = it.get("trust", "trusted")
+        label = "" if trust == "trusted" else f" [{trust.upper()}]"
+        out.append(f"- [{it['id']}]{label} {it['text']}")
+    return "\n".join(out)
+
+
+def memory_why(target):
+    target = (target or "").strip()
+    if not target:
+        return "ERROR: give a memory id."
+    items = memory_all()
+    low = target.lower()
+    matches = [it for it in items if it["id"].lower() == low]
+    if not matches and len(target) >= 6:
+        matches = [it for it in items if it["id"].lower().startswith(low)]
+    if not matches:
+        return f"No memory matched id '{target}'."
+    if len(matches) > 1:
+        return "Multiple memories match that prefix:\n" + _memory_candidates(matches)
+    it = matches[0]
+    return (f"Memory {it['id']}\n"
+            f"  trust: {it.get('trust', 'trusted')}\n"
+            f"  source: {it.get('source', 'unknown')}\n"
+            f"  text: {it['text']}\n"
+            f"  created: {datetime.fromtimestamp(float(it.get('created') or 0)):%Y-%m-%d %H:%M}\n"
+            f"  updated: {datetime.fromtimestamp(float(it.get('updated') or 0)):%Y-%m-%d %H:%M}\n"
+            f"  hits: {it.get('hits', 0)} | pinned: {bool(it.get('pinned'))}")
 
 
 def memory_all():
@@ -1290,9 +1344,12 @@ def memory_all():
 def memory_stats():
     items = memory_all()
     pinned = sum(1 for it in items if it.get("pinned"))
+    unverified = sum(1 for it in items if it.get("trust") == "unverified")
+    quarantined = sum(1 for it in items if it.get("trust") == "quarantined")
     tags = sorted({t for it in items for t in (it.get("tags") or [])})
     avg = (sum(float(it.get("importance", 0)) for it in items) / len(items)) if items else 0
-    return (f"{len(items)} memories ({pinned} pinned, avg importance {avg:.2f}); "
+    return (f"{len(items)} memories ({pinned} pinned, {unverified} unverified, "
+            f"{quarantined} quarantined, avg importance {avg:.2f}); "
             f"tags: {', '.join(tags) or 'none'}")
 
 
@@ -2594,6 +2651,11 @@ def handle_slash(cmd):
             print(memory_add(sub[4:]))
         elif low.startswith("forget "):
             print(memory_forget(sub[7:], force=True))
+        elif low.startswith("why "):
+            print(memory_why(sub[4:]))
+        elif low in ("quarantine", "quarantined"):
+            items = [it for it in memory_all() if it.get("trust") == "quarantined"]
+            print(_memory_candidates(items) if items else "No quarantined memories.")
         elif low in ("", "list", "show"):
             print(read_memory())
             print(memory_stats())
