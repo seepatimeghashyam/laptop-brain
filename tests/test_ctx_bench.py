@@ -34,6 +34,60 @@ def test_build_document_grows_with_the_context():
     assert len(big) > len(small)
 
 
+def test_build_document_hits_the_target_length():
+    target = 100_000
+    doc = B.build_document(B.NEEDLE, target, 0.5)
+
+    assert abs(len(doc) - target) < target * 0.03
+
+
+def test_fit_tokens_per_char_recovers_a_linear_relationship():
+    samples = [(4000, 1020), (20000, 5020)]
+
+    slope, intercept = B.fit_tokens_per_char(samples)
+
+    assert round(slope, 3) == 0.25
+    assert round(intercept) == 20
+
+
+def test_fit_tokens_per_char_rejects_noise_and_short_samples():
+    assert B.fit_tokens_per_char([(1000, 0)]) is None
+    assert B.fit_tokens_per_char([(1000, 500), (1000, 0)]) is None
+    assert B.fit_tokens_per_char([(1000, 5000), (2000, 9000)]) is None
+
+
+def test_target_chars_uses_the_measured_fit():
+    fit = (0.25, 20.0)  # 4 chars per token
+
+    chars = B.target_chars(4096, fit)
+
+    assert abs(chars / 4 + 20 - B.TARGET_FILL * 4096) < 2
+
+
+def test_target_chars_falls_back_without_a_fit():
+    assert B.target_chars(4096) == B.target_chars(4096, None)
+    assert B.target_chars(4096) > 1000
+
+
+def test_chat_disables_thinking():
+    seen = {}
+
+    class Client:
+        def chat(self, **kw):
+            seen.update(kw)
+            return "reply"
+
+        def generate(self, **kw):
+            return None
+
+    got = B.chat(Client(), "m", [{"role": "user", "content": "hi"}],
+                 num_ctx=4096)
+
+    assert got == "reply"
+    assert seen["think"] is False
+    assert seen["options"]["num_ctx"] == 4096
+
+
 def test_score_needle_is_exact_on_the_code():
     assert B.score_needle("The code is FALCON-7391.")
     assert B.score_needle("falcon-7391")
