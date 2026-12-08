@@ -6,7 +6,7 @@ Then open  http://127.0.0.1:8765  (it opens automatically).
 
 What it is:
   * a reactive sphere that breathes when idle, swells with your voice, pulses when she talks
-  * push-to-talk mic (browser speech recognition) + spoken replies (offline neural voices)
+  * push-to-talk mic (local Whisper transcription) + spoken replies (offline neural voices)
   * full FRIDAY agent loop behind it: files, PowerShell, web, memory, her real body sensors
   * binds to 127.0.0.1 only; nothing leaves the machine except a web search she chooses to run
 """
@@ -18,6 +18,7 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -26,6 +27,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 import FRIDAY as F
+import tts_speak
+
+try:
+    import stt  # optional local speech-to-text (faster-whisper)
+except Exception:  # pragma: no cover - missing optional dependency
+    stt = None
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -47,6 +54,26 @@ ALLOWED_ORIGINS = {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}
 def upload_token_ok(query):
     """Uploaded images load via <img>, which cannot send headers, so the token is a query arg."""
     return hmac.compare_digest(parse_qs(query).get("t", [""])[0], TOKEN)
+
+
+def stt_result(data):
+    """Decode and transcribe one mic payload. Returns (status, json dict)."""
+    if stt is None:
+        return 200, {"ok": False, "error": "speech-to-text is not installed"}
+    blob, mime, err = stt.decode_payload(data)
+    if err:
+        return 400, {"ok": False, "error": err}
+    fd, path = tempfile.mkstemp(suffix=stt.suffix_for(mime))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(blob)
+        text, err = stt.transcribe(path)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    return 200, {"ok": bool(text), "text": text, "error": err}
 
 
 def request_ok(method, path, headers):
@@ -115,6 +142,8 @@ class TTS:
         self.voice = os.environ.get("FRIDAY_VOICE", "")
         self.speed = float(os.environ.get("FRIDAY_TTS_SPEED", "1.0"))
         self._voices = []
+        self._neural = None
+        self._neural_lock = threading.Lock()
         self.backend, self.label = self._probe()
         if self.backend == "neural":
             self.voice = "neural"
@@ -190,21 +219,34 @@ class TTS:
         text = re.sub(r"\s+", " ", text)
         return text.strip()[:MAX_SPEAK_CHARS]
 
+    def _neural_audio(self, text):
+        """Render in-process so the 8 s model load is paid only once per launch."""
+        with self._neural_lock:
+            if self._neural is None:
+                self._neural = tts_speak.build_neural()
+            audio = self._neural.generate(text, sid=0, speed=float(self.speed or 1.0))
+        return tts_speak.samples_to_wav(audio)
+
     def speak(self, text):
         """Return (audio_bytes, mime) or None if no TTS."""
         text = self._clean(text or "")
         if not text or not self.available():
             return None
-        # Voice engines are not thread-safe: run them in a separate process.
+        if self.backend == "neural":
+            try:
+                data = self._neural_audio(text)
+                if data:
+                    return data, "audio/wav"
+                print("[tts] neural voice produced no audio")
+            except Exception as e:
+                print(f"[tts] neural engine failed ({e})")
+            return None
+        # SAPI/pyttsx3 is not thread-safe: keep it in a separate process.
         try:
-            cmd = [sys.executable, str(HERE / "tts_speak.py")]
-            if self.backend == "neural":
-                cmd += ["--engine", "neural", text]
-            else:
-                cmd.append(text)
-                if self.voice:
-                    cmd.append(self.voice)
-                cmd.append(str(int(DEFAULT_TTS_RATE * self.speed)))
+            cmd = [sys.executable, str(HERE / "tts_speak.py"), text]
+            if self.voice:
+                cmd.append(self.voice)
+            cmd.append(str(int(DEFAULT_TTS_RATE * self.speed)))
             p = subprocess.run(cmd, capture_output=True, check=False, timeout=90)
             if p.stdout:
                 return p.stdout, "audio/wav"
@@ -228,6 +270,29 @@ if os.environ.get("FRIDAY_NO_TTS"):
     TTS_ENGINE = _NoTTS()
 else:
     TTS_ENGINE = TTS()
+
+
+def prewarm_voice():
+    """Load the neural voice and Whisper once in the background at startup."""
+    if getattr(TTS_ENGINE, "backend", "none") == "neural":
+        try:
+            TTS_ENGINE._neural_audio("Hello.")
+            print("[tts] neural voice warm")
+        except Exception as e:
+            print(f"[tts] prewarm failed ({e})")
+    if stt is not None:
+        try:
+            if stt.available():
+                stt._load()
+                print("[stt] speech model warm")
+        except Exception as e:
+            print(f"[stt] prewarm failed ({e})")
+
+
+if (not os.environ.get("FRIDAY_NO_TTS")
+        and not os.environ.get("FRIDAY_NO_PREWARM")
+        and (TTS_ENGINE.available() or stt is not None)):
+    threading.Thread(target=prewarm_voice, daemon=True).start()
 
 
 _TRACE_MARKER_RX = re.compile(r"<<<[^>]*>>>")
@@ -502,6 +567,7 @@ class Handler(BaseHTTPRequestHandler):
                 "name": F.NAME, "model": F.state["model"], "ctx": F.state["ctx"],
                 "body": F.body_status(), "tts": TTS_ENGINE.available(),
                 "voices": TTS_ENGINE.voices(), "current_voice": TTS_ENGINE.voice,
+                "stt": stt.info() if stt else {"available": False},
                 "model_loaded": bool(STATE.get("model_loaded")),
                 "chat": {"id": chat["id"], "title": chat.get("title") or "New chat"},
                 "study": F.state.get("study"),
@@ -627,6 +693,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             audio, mime = out
             self._send(200, audio, mime)
+        elif route == "/api/stt":
+            code, payload = stt_result(data)
+            self._send(code, json.dumps(payload))
         elif route == "/api/upload":
             name = (data.get("name") or "upload.png").strip()
             raw = (data.get("data") or "").strip()

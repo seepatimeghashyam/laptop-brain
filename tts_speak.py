@@ -28,14 +28,56 @@ from pathlib import Path
 DEFAULT_RATE = 175
 
 
-def _model_path():
+VOICE_DIR = Path(__file__).resolve().parent / "models" / "tts"
+
+
+def _find_lexicon(model_dir, root):
+    """sherpa-onnx 2.x dropped espeak: Piper voices need a shared lexicon."""
+    for p in (model_dir / "lexicon.txt", model_dir / "lexicon-en-us.txt",
+              root / "lexicon-en-us.txt", root.parent / "lexicon-en-us.txt"):
+        if p.is_file():
+            return str(p)
+    return ""
+
+
+def _find_piper(root=None):
+    """Find a Piper/VITS voice dropped into models/tts (no env config needed)."""
+    root = Path(root or VOICE_DIR)
+    if not root.is_dir():
+        return None
+    for d in [root] + sorted(p for p in root.iterdir() if p.is_dir()):
+        onnx = sorted(d.glob("*.onnx"))
+        tokens = d / "tokens.txt"
+        if onnx and tokens.is_file():
+            data_dir = d / "espeak-ng-data"
+            return {"model": onnx[0], "tokens": str(tokens),
+                    "data_dir": str(data_dir) if data_dir.is_dir() else "",
+                    "lexicon": _find_lexicon(d, root)}
+    return None
+
+
+def _model_config():
+    """Return the voice config: env vars win, then models/tts auto-discovery."""
     raw = os.environ.get("FRIDAY_TTS_MODEL", "").strip()
-    return Path(raw) if raw else None
+    if raw:
+        p = Path(raw)
+        if not p.is_file():
+            return None
+        return {"model": p,
+                "tokens": os.environ.get("FRIDAY_TTS_TOKENS", ""),
+                "data_dir": os.environ.get("FRIDAY_TTS_DATA_DIR", ""),
+                "lexicon": (os.environ.get("FRIDAY_TTS_LEXICON", "")
+                            or _find_lexicon(p.parent, VOICE_DIR))}
+    return _find_piper()
+
+
+def _model_path():
+    cfg = _model_config()
+    return cfg["model"] if cfg else None
 
 
 def _model_ready():
-    p = _model_path()
-    return bool(p and p.is_file())
+    return bool(_model_config())
 
 
 def _sherpa_ok():
@@ -71,7 +113,8 @@ def pick_engine(requested="", sherpa_ok=False, model_ok=False, sapi_ok=False):
 
 def _engine_label(engine):
     if engine == "neural":
-        return f"Neural voice ({_model_path().name})"
+        cfg = _model_config()
+        return f"Neural voice ({cfg['model'].name if cfg else 'unknown'})"
     if engine == "sapi":
         return "Windows SAPI voice"
     return "none"
@@ -105,21 +148,21 @@ def _write_wav(samples, sample_rate):
             pass
 
 
-def _neural_wav(text, speed):
-    """Render with sherpa-onnx's VITS path (works for Piper-style voices)."""
+def build_neural():
+    """Load the Piper voice once. The UI keeps this object warm between replies."""
     import sherpa_onnx
 
-    model = _model_path()
-    tokens = os.environ.get("FRIDAY_TTS_TOKENS", "")
-    data_dir = os.environ.get("FRIDAY_TTS_DATA_DIR", "")
-    lexicon = os.environ.get("FRIDAY_TTS_LEXICON", "")
+    voice = _model_config()
+    if not voice:
+        raise RuntimeError("no neural voice model found (set FRIDAY_TTS_MODEL "
+                           "or put a Piper voice in models/tts)")
     cfg = sherpa_onnx.OfflineTtsConfig(
         model=sherpa_onnx.OfflineTtsModelConfig(
             vits=sherpa_onnx.OfflineTtsVitsModelConfig(
-                model=str(model),
-                tokens=tokens,
-                data_dir=data_dir,
-                lexicon=lexicon,
+                model=str(voice["model"]),
+                tokens=voice["tokens"],
+                data_dir=voice["data_dir"],
+                lexicon=voice["lexicon"],
             ),
             num_threads=2,
             debug=False,
@@ -127,12 +170,21 @@ def _neural_wav(text, speed):
         ),
         max_num_sentences=2,
     )
-    tts = sherpa_onnx.OfflineTts(cfg)
-    audio = tts.generate(text, sid=0, speed=float(speed or 1.0))
+    return sherpa_onnx.OfflineTts(cfg)
+
+
+def samples_to_wav(audio):
     samples = getattr(audio, "samples", None)
     if not samples:
         return None
     return _write_wav(samples, getattr(audio, "sample_rate", 22050))
+
+
+def _neural_wav(text, speed):
+    """Render with sherpa-onnx's VITS path (works for Piper-style voices)."""
+    tts = build_neural()
+    audio = tts.generate(text, sid=0, speed=float(speed or 1.0))
+    return samples_to_wav(audio)
 
 
 def _sapi_wav(text, voice_id, rate):

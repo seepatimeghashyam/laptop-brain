@@ -3,7 +3,9 @@
 import io
 import json
 import sys
+import threading
 import wave
+from types import SimpleNamespace
 
 import pytest
 
@@ -47,24 +49,45 @@ def test_server_probe_reads_the_last_json_line(monkeypatch):
     assert engine == "neural" and "v.onnx" in label
 
 
-def test_neural_speak_passes_the_engine_flag(monkeypatch):
-    seen = {}
+def test_neural_speak_keeps_one_warm_engine(monkeypatch):
+    built, seen = [], []
 
-    class _Done:
-        stdout = b"RIFFxxxx"
+    class FakeAudio:
+        samples = [0.0, 0.5]
+        sample_rate = 22050
 
-    def run(cmd, **kw):
-        seen["cmd"] = cmd
-        return _Done()
+    class FakeEngine:
+        def __init__(self):
+            built.append(1)
 
-    monkeypatch.setattr(ui.subprocess, "run", run)
+        def generate(self, text, sid=0, speed=1.0):
+            seen.append((text, sid, speed))
+            return FakeAudio()
+
+    monkeypatch.setattr(ui.tts_speak, "build_neural", lambda: FakeEngine())
     tts = ui.TTS.__new__(ui.TTS)
     tts.backend, tts.voice, tts.speed, tts.label = "neural", "neural", 1.0, "x"
+    tts._neural, tts._neural_lock = None, threading.Lock()
 
-    audio, mime = tts.speak("hello *world*")
+    first, mime = tts.speak("hello *world*")
+    tts.speak("again")
 
-    assert audio == b"RIFFxxxx" and mime == "audio/wav"
-    assert seen["cmd"][-3:] == ["--engine", "neural", "hello world"]
+    assert first.startswith(b"RIFF") and mime == "audio/wav"
+    assert len(built) == 1
+    assert seen[0][0] == "hello world"
+    assert seen[1][0] == "again"
+
+
+def test_prewarm_voice_loads_tts_then_stt(monkeypatch):
+    calls = []
+    monkeypatch.setattr(ui, "TTS_ENGINE", SimpleNamespace(
+        backend="neural", _neural_audio=lambda text: calls.append("tts")))
+    monkeypatch.setattr(ui, "stt", SimpleNamespace(
+        available=lambda: True, _load=lambda: calls.append("stt")))
+
+    ui.prewarm_voice()
+
+    assert calls == ["tts", "stt"]
 
 
 def test_sapi_speak_passes_voice_and_rate(monkeypatch):
@@ -83,6 +106,47 @@ def test_sapi_speak_passes_voice_and_rate(monkeypatch):
 
     assert tts.speak("hi")[0] == b"RIFFyyyy"
     assert seen["cmd"][-2:] == ["voice-id", "210"]
+
+
+def test_find_piper_discovers_a_voice_folder(tmp_path, monkeypatch):
+    voice = tmp_path / "vits-piper-x"
+    voice.mkdir()
+    (voice / "x.onnx").write_bytes(b"x")
+    (voice / "tokens.txt").write_text("a 0\n", encoding="utf-8")
+    (voice / "espeak-ng-data").mkdir()
+    (tmp_path / "lexicon-en-us.txt").write_text("x || x\n", encoding="utf-8")
+    monkeypatch.setattr(tts_speak, "VOICE_DIR", tmp_path)
+    monkeypatch.delenv("FRIDAY_TTS_MODEL", raising=False)
+
+    cfg = tts_speak._model_config()
+
+    assert cfg["model"].name == "x.onnx"
+    assert cfg["tokens"].endswith("tokens.txt")
+    assert cfg["data_dir"].endswith("espeak-ng-data")
+    assert cfg["lexicon"].endswith("lexicon-en-us.txt")
+    assert tts_speak._model_ready() is True
+
+
+def test_env_model_overrides_voice_folder(tmp_path, monkeypatch):
+    found = tmp_path / "auto"
+    found.mkdir()
+    (found / "auto.onnx").write_bytes(b"x")
+    (found / "tokens.txt").write_text("a 0\n", encoding="utf-8")
+    explicit = tmp_path / "explicit.onnx"
+    explicit.write_bytes(b"y")
+    monkeypatch.setattr(tts_speak, "VOICE_DIR", tmp_path)
+    monkeypatch.setenv("FRIDAY_TTS_MODEL", str(explicit))
+
+    cfg = tts_speak._model_config()
+
+    assert cfg["model"] == explicit
+
+
+def test_missing_env_model_is_not_ready(monkeypatch, tmp_path):
+    monkeypatch.setenv("FRIDAY_TTS_MODEL", str(tmp_path / "nope.onnx"))
+
+    assert tts_speak._model_config() is None
+    assert tts_speak._model_ready() is False
 
 
 def test_neural_render_writes_mono_16bit_wav(monkeypatch, tmp_path):
@@ -130,4 +194,5 @@ def test_neural_render_writes_mono_16bit_wav(monkeypatch, tmp_path):
         assert (w.getnchannels(), w.getsampwidth(), w.getframerate()) == (1, 2, 22050)
         assert w.getnframes() == 3
     assert seen["vits"]["tokens"] == "tokens.txt"
+    assert "lexicon" in seen["vits"]
     assert seen["gen"] == ("hello", 0, 1.0)

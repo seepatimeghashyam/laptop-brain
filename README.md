@@ -50,7 +50,8 @@ What is genuinely different here, and why it is worth publishing:
    feeling?" is answered from real readings, and she has opinions instead of
    customer-service filler.
 5. **A zero-build UI.** The orb is a single HTML file served by a stdlib HTTP
-   server; voice uses the browser's speech APIs and the OS voices.
+   server; voice is recorded in the browser, transcribed locally, and answered
+   with an offline neural voice or the OS voice.
 
 If those constraints match your machine, you get a working setup in minutes
 instead of adapting a framework built for a datacenter.
@@ -77,12 +78,20 @@ Install Python deps:
 pip install -r requirements.txt
 ```
 
-`pyttsx3` and `ddgs` are optional — everything works without them; without
-pyttsx3 there is no voice, and without ddgs web search falls back to Bing and
-DuckDuckGo scraping instead of the faster Yahoo path. For a neural offline
-voice, install `sherpa-onnx` and point `FRIDAY_TTS_MODEL` / `FRIDAY_TTS_TOKENS`
-at a VITS/Piper voice; she probes at startup and falls back to the OS voice
-when that model is missing.
+`pyttsx3`, `sherpa-onnx`, `faster-whisper`, and `ddgs` are optional — everything
+works without them; without a voice engine replies are text only, and without
+ddgs web search falls back to Bing and DuckDuckGo scraping instead of the
+faster Yahoo path.
+
+For the natural offline voice and local mic transcription:
+
+- put a Piper voice in `models/tts/` (for example `vits-piper-en_US-amy-medium`)
+  plus `lexicon-en-us.txt` from the sherpa-onnx `tts-models` release;
+  `sherpa-onnx` 2.x needs the lexicon because it no longer bundles espeak.
+- put a faster-whisper model in `models/stt/` (for example `base.en`); the UI
+  finds it automatically.
+
+The orb uses the neural voice when present and falls back to the OS voice.
 
 ---
 
@@ -177,9 +186,12 @@ python FRIDAY.py
 ```
 
 **The orb** breathes when idle, swells with your microphone level, turns amber
-while thinking, and pulses while speaking. Push-to-talk with the mic button
-(Chrome/Edge), or just type. Replies stream into the bubble as the model writes
-them and are spoken with offline OS voices. `/chat` opens a chat-only page with
+while thinking, and pulses while speaking. Push-to-talk with the mic button:
+the browser records the clip and the local server transcribes it with
+faster-whisper, so the audio never leaves the machine. Use Chrome or Edge for
+the mic (the in-app preview blocks microphone capture); or just type. Replies
+stream into the bubble as the model writes them and are spoken with the offline
+neural voice, or the OS voice without one. `/chat` opens a chat-only page with
 a conversation rail. The canvas is deliberately cheap: at most 30 fps while she
 is working and 20 fps while idle, a backing store capped at 1.25× device pixels,
 18 orbiting particles, and no drawing at all while the tab is hidden.
@@ -372,9 +384,9 @@ Runtime files created on first run: `memory.md` (readable memory mirror),
 - Web search and page fetching go out through your normal network. FRIDAY runs
   a search automatically for time-sensitive questions; set `FRIDAY_AUTO_WEB=0`
   to make every lookup explicit.
-- Browser speech **recognition** may use the browser vendor's service
-  (Chrome), and speech **synthesis** uses local OS voices or a local neural
-  model. Type instead if you want zero cloud.
+- Speech-to-text runs locally with faster-whisper when installed; without it the
+  browser's built-in recognition may use the browser vendor's service. Speech
+  synthesis is local: the neural model when present, otherwise the OS voice.
 - Tools run with your full user permissions — this is a personal agent, not a
   sandbox. Review edits with `/diff`.
 
@@ -388,7 +400,9 @@ FRIDAY.py            companion agent (terminal)
 friday_ui.py         stdlib web server for the orb UI
 friday_ui.html       the orb + voice interface
 simple_chat.html     chat-only interface with a conversation rail
-tts_speak.py         TTS helper process (OS voice, or a neural model)
+tts_speak.py         TTS helper (OS voice, or a neural model)
+stt.py               local speech-to-text (faster-whisper)
+docs.py              FTS5 document index
 persona.md           FRIDAY's editable character
 start_friday_ui.bat  Windows one-click launcher
 requirements.txt
