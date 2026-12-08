@@ -382,9 +382,10 @@ add/dedupe/forget/migration/retrieval/importance, FRIDAY's
 placeholder guard/compaction, web result parsing and relevance filtering,
 automatic search cleanup/budget, image attachment validation and vision
 payloads, attachment pruning, the repeated/plan-only reply guards, the UI
-chat layer, token streaming, idle unload, the orb's frame/DPR budget, and TTS
-engine selection. CI is
-configured to run it on Windows and Linux (see `.github/workflows/ci.yml`).
+chat layer, token streaming, idle unload, the orb's frame/DPR budget, TTS
+engine selection, local speech-to-text payloads and device failover, chunked
+speech playback, the context-size benchmark helpers, and lazy client startup.
+CI is configured to run it on Windows and Linux (see `.github/workflows/ci.yml`).
 
 ---
 
