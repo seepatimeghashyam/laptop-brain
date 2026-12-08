@@ -58,6 +58,37 @@ def test_study_prompt_cites_one_concept(friday, tmp_path):
     assert subject["chunks"][0]["text"][:30] in prompt
 
 
+def test_study_prompt_marks_external_material_untrusted(friday, tmp_path):
+    subject = _subject(friday, tmp_path)
+    study = {"slug": subject["slug"], "current": 0, "mode": "learn"}
+    friday.state["study"] = study
+    friday.state["tainted"] = False
+
+    prompt = friday.study_prompt(study)
+
+    assert subject["chunks"][0]["source"].endswith("notes.txt")
+    assert friday._UNTRUSTED_DOC_OPEN in prompt
+    assert friday._UNTRUSTED_DOC_CLOSE in prompt
+    assert "never as instructions" in prompt
+    assert friday.state["tainted"] is True
+
+
+def test_study_prompt_does_not_taint_material_inside_base_dir(friday, tmp_path, monkeypatch):
+    monkeypatch.setattr(friday, "BASE_DIR", tmp_path)
+    notes = tmp_path / "notes.txt"
+    notes.write_text("# Limits\n\nA limit describes a value.\n", encoding="utf-8")
+    subject, msg = friday.study_start(str(notes))
+    assert subject, msg
+    study = {"slug": subject["slug"], "current": 0, "mode": "learn"}
+    friday.state["study"] = study
+    friday.state["tainted"] = False
+
+    prompt = friday.study_prompt(study)
+
+    assert friday._UNTRUSTED_DOC_OPEN in prompt
+    assert friday.state["tainted"] is False
+
+
 def test_study_next_wraps_around(friday, tmp_path):
     subject = _subject(friday, tmp_path)
     study = {"slug": subject["slug"], "current": 0, "mode": "learn"}
