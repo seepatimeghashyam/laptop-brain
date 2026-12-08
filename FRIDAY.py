@@ -925,9 +925,12 @@ def parse_pseudo_calls(text):
         if hit:
             spans.append(m.span())
     if not calls:
-        for m in _INLINE.finditer(text):
-            if add(m.group(1), m.group(2)):
-                spans.append(m.span())
+        # A backticked call is only executable when it is the entire reply.
+        # Otherwise ordinary prose such as "use `run_command` to..." would run.
+        stripped = text.strip()
+        m = _INLINE.fullmatch(stripped)
+        if m and add(m.group(1), m.group(2)):
+            spans.append((0, len(text)))
     clean = text
     for s_, e_ in reversed(spans):
         clean = clean[:s_] + clean[e_:]

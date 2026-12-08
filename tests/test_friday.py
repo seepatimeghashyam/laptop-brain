@@ -103,6 +103,27 @@ def test_plain_prose_is_not_a_tool_call():
     assert clean.startswith("read_file is one")
 
 
+def test_backticked_call_inside_prose_is_not_executed():
+    text = 'Use `run_command("dir")` to see the files.'
+    calls, clean = F.extract_tool_calls(text)
+
+    assert calls == []
+    assert clean == text
+
+
+def test_two_backticked_calls_without_prose_are_not_treated_as_one():
+    calls, _ = F.extract_tool_calls('`read_file "a.txt"` and `read_file "b.txt"`')
+
+    assert calls == []
+
+
+def test_whole_reply_backticked_call_is_executed():
+    calls, clean = F.extract_tool_calls('`run_command("dir")`')
+
+    assert calls == [("run_command", {"command": "dir"})]
+    assert clean == ""
+
+
 class _Chunk:
     def __init__(self, text):
         self.message = type("M", (), {"content": text, "tool_calls": []})()
