@@ -272,6 +272,82 @@ def test_auto_web_is_off_on_request(friday, monkeypatch):
     assert friday.auto_web_context("latest Python release") == ""
 
 
+@pytest.mark.parametrize("url", [
+    "http://localhost/",
+    "http://localhost.localdomain/",
+    "http://127.0.0.1/",
+    "http://127.1.2.3/",
+    "http://10.0.0.1/",
+    "http://172.16.0.1/",
+    "http://192.168.1.1/",
+    "http://169.254.169.254/latest/meta-data",
+    "http://0.0.0.0/",
+    "http://[::1]/",
+    "http://[::ffff:127.0.0.1]/",
+    "http://224.0.0.1/",
+    "http://100.64.0.1/",
+    "http://198.18.0.1/",
+    "http://[fc00::1]/",
+    "http://[fe80::1]/",
+    "http://192.0.2.1/",
+    "http://[2001:db8::1]/",
+])
+def test_web_guard_blocks_non_public_addresses(url):
+    import FRIDAY as F
+
+    ok, _ = F._url_is_public(url)
+
+    assert ok is False
+
+
+@pytest.mark.parametrize("url", [
+    "https://8.8.8.8/",
+    "https://1.1.1.1/",
+    "https://[2001:4860:4860::8888]/",
+    "http://93.184.216.34/",
+])
+def test_web_guard_allows_public_addresses(url):
+    import FRIDAY as F
+
+    ok, _ = F._url_is_public(url)
+
+    assert ok is True
+
+
+def test_web_guard_allows_localhost_only_with_explicit_override(monkeypatch):
+    import FRIDAY as F
+
+    monkeypatch.setenv("FRIDAY_ALLOW_LOCAL_WEB", "1")
+
+    ok, why = F._url_is_public("http://127.0.0.1:8765/")
+
+    assert ok is True
+    assert why == ""
+
+
+def test_read_webpage_blocks_before_network(monkeypatch):
+    import FRIDAY as F
+
+    def explode(*_args, **_kwargs):
+        raise AssertionError("blocked URL must not open a connection")
+
+    monkeypatch.setattr(F, "build_opener", explode)
+
+    out = F.read_webpage("http://127.0.0.1:8765/")
+
+    assert out.startswith("Blocked:")
+
+
+def test_redirect_to_localhost_is_blocked():
+    import FRIDAY as F
+
+    handler = F._SafeRedirectHandler()
+    req = F.Request("https://example.com/")
+
+    with pytest.raises(ValueError, match="blocked redirect"):
+        handler.redirect_request(req, None, 302, "Found", {}, "http://127.0.0.1/")
+
+
 def test_context_message_injects_the_auto_search(friday, monkeypatch):
     monkeypatch.setattr(friday, "AUTO_WEB", True)
     monkeypatch.setattr(friday, "web_search", lambda q: "1. Result\nhttps://source.example")
@@ -295,6 +371,9 @@ class _Resp:
     def read(self, _n=-1):
         return self._body
 
+    def geturl(self):
+        return "https://example.com/page"
+
     def __enter__(self):
         return self
 
@@ -305,7 +384,8 @@ class _Resp:
 def test_read_webpage_prefers_main_and_skips_navigation(friday, monkeypatch):
     page = ("<html><body><nav>menu here</nav><main><h1>Title</h1>"
             "<p>Useful body text.</p></main><footer>footer junk</footer></body></html>")
-    monkeypatch.setattr(friday, "urlopen", lambda req, timeout: _Resp(page.encode()))
+    monkeypatch.setattr(friday, "_url_is_public", lambda url: (True, ""))
+    monkeypatch.setattr(friday, "_open_url", lambda req, timeout=20: _Resp(page.encode()))
 
     out = friday.read_webpage("https://example.com/page")
 

@@ -29,12 +29,14 @@ import ast
 import base64
 import difflib
 import hashlib
+import ipaddress
 import json
 import os
 import platform
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
@@ -46,7 +48,7 @@ from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlencode, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 import ollama
 
@@ -677,12 +679,73 @@ def _page_text(page, main_only):
     return " ".join(" ".join(p.parts).split())
 
 
+def _local_web_allowed():
+    return os.environ.get("FRIDAY_ALLOW_LOCAL_WEB", "").strip().lower() in (
+        "1", "true", "yes", "on")
+
+
+def _ip_is_public(ip):
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return bool(ip.is_global and not (
+        ip.is_private or ip.is_loopback or ip.is_link_local
+        or ip.is_multicast or ip.is_reserved or ip.is_unspecified))
+
+
+def _url_is_public(url):
+    """Return (ok, reason). Resolve every address, not just the host string."""
+    try:
+        parsed = urlparse(str(url or ""))
+        if parsed.scheme not in ("http", "https"):
+            return False, "only http/https URLs are allowed"
+        host = (parsed.hostname or "").strip().rstrip(".").lower()
+        if not host:
+            return False, "missing host"
+        if _local_web_allowed():
+            return True, ""
+        if (host == "localhost" or host.endswith(".localhost")
+                or host.endswith(".local") or host.endswith(".internal")):
+            return False, "local hostname"
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        if not infos:
+            return False, "host did not resolve"
+        for info in infos:
+            address = info[4][0].split("%", 1)[0]
+            try:
+                ip = ipaddress.ip_address(address)
+            except ValueError:
+                return False, f"invalid address {address}"
+            if not _ip_is_public(ip):
+                return False, f"non-public address {ip}"
+        return True, ""
+    except (OSError, ValueError) as e:
+        return False, f"could not validate host: {e}"
+
+
+class _SafeRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        ok, why = _url_is_public(newurl)
+        if not ok:
+            raise ValueError(f"blocked redirect to non-public URL ({why})")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_url(req, timeout=20):
+    opener = build_opener(_SafeRedirectHandler())
+    return opener.open(req, timeout=timeout)
+
+
 def read_webpage(url):
-    if urlparse(url).scheme not in ("http", "https"):
-        return "Only http/https URLs are supported."
+    ok, why = _url_is_public(url)
+    if not ok:
+        return f"Blocked: {why}."
     try:
         req = Request(url, headers=_BROWSER_HEADERS)
-        with urlopen(req, timeout=20) as resp:
+        with _open_url(req, timeout=20) as resp:
+            final_ok, final_why = _url_is_public(resp.geturl())
+            if not final_ok:
+                return f"Blocked: redirect target is not public ({final_why})."
             ctype = resp.headers.get("Content-Type", "") or ""
             data = resp.read(900_000)
         page = _decode_page(data, ctype)
