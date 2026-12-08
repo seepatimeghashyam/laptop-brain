@@ -176,7 +176,7 @@ def toks_per_sec(count, duration_ns):
     return round(count / (duration_ns / 1e9), 1)
 
 
-def measure_probe(client, model, ctx, depth, fit=None, timeout=1800):
+def measure_probe(client, model, ctx, depth, fit=None):
     doc = build_document(NEEDLE, target_chars(ctx, fit), depth)
     messages = [
         {"role": "system", "content": "Answer only from the document. Never guess."},

@@ -93,6 +93,14 @@ For the natural offline voice and local mic transcription:
 
 The orb uses the neural voice when present and falls back to the OS voice.
 
+**Why not Kokoro?** Kokoro-82M sounds more natural than any Piper voice, but it
+is far more expensive: published CPU benchmarks measure it at roughly 0.23–0.27
+RTF against 0.03 for Piper medium on four threads (8× slower), and on phone-class
+ARM it falls below real time. On this laptop that would mean waiting several
+seconds per sentence, so the default stays Piper medium; swapping in a different
+Piper voice is free (`en_US-lessac-medium`, `en_GB-alba-medium`, `en_US-ryan-medium`
+are drop-in).
+
 ---
 
 ## Measured defaults (RTX 4050 Laptop, 6 GB VRAM)
@@ -121,6 +129,10 @@ throughout, all five depths answered exactly):
 
 48K is the largest size that still leaves real headroom, so it is the default;
 reproduce it with `python -m evals.ctx_bench --model qwen3.5:4b --ctx 32k 42k 48k`.
+
+Startup is also measured: importing an agent, and therefore launching the UI,
+takes **~0.37 s** because `ollama` is imported on the first turn instead of at
+load time (it used to cost ~3.4 s, almost all of it the ollama/pydantic import).
 
 Only one model fits in VRAM at a time — run JARVIS *or* FRIDAY, not both.
 > If the laptop freezes while FRIDAY is running, lower context with `/ctx 16384`
