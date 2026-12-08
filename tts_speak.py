@@ -148,6 +148,15 @@ def _write_wav(samples, sample_rate):
             pass
 
 
+def _tts_threads():
+    """4 threads measured ~4.5x realtime on this laptop; more just adds heat."""
+    try:
+        cpus = os.cpu_count() or 2
+    except Exception:
+        cpus = 2
+    return max(1, min(4, int(os.environ.get("FRIDAY_TTS_THREADS", 0) or cpus)))
+
+
 def build_neural():
     """Load the Piper voice once. The UI keeps this object warm between replies."""
     import sherpa_onnx
@@ -164,7 +173,7 @@ def build_neural():
                 data_dir=voice["data_dir"],
                 lexicon=voice["lexicon"],
             ),
-            num_threads=2,
+            num_threads=_tts_threads(),
             debug=False,
             provider="cpu",
         ),
