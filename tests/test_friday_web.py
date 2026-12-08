@@ -241,6 +241,30 @@ def test_auto_web_wraps_results_and_caches(friday, monkeypatch):
     assert friday.state["tainted"] is True
 
 
+def test_auto_web_cache_hit_taints_a_new_turn(friday, monkeypatch):
+    calls = []
+
+    def fake_search(query):
+        calls.append(query)
+        return "1. Result\nhttps://source.example"
+
+    monkeypatch.setattr(friday, "AUTO_WEB", True)
+    monkeypatch.setattr(friday, "web_search", fake_search)
+    monkeypatch.setattr(friday, "_WEB_CACHE", {"key": None, "text": "", "at": 0.0})
+
+    first = friday.auto_web_context("latest Python release")
+    assert first.startswith("[WEB NOW")
+    assert friday.state["tainted"] is True
+
+    # A new turn resets taint before the cached context is injected again.
+    friday.state["tainted"] = False
+    second = friday.auto_web_context("latest Python release")
+
+    assert second == first
+    assert len(calls) == 1
+    assert friday.state["tainted"] is True
+
+
 def test_auto_web_is_off_on_request(friday, monkeypatch):
     monkeypatch.setattr(friday, "AUTO_WEB", False)
     monkeypatch.setattr(friday, "web_search", lambda q: (_ for _ in ()).throw(AssertionError("no search")))

@@ -2272,6 +2272,8 @@ def auto_web_context(query):
     query = _web_query(query)
     key = query.lower()
     if _WEB_CACHE["key"] == key and (time.time() - _WEB_CACHE["at"]) < WEB_CACHE_TTL:
+        if _WEB_CACHE["text"]:
+            state["tainted"] = True
         return _WEB_CACHE["text"]
     try:
         results = web_search(query)
