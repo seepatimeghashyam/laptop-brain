@@ -2682,12 +2682,86 @@ def compact(messages):
     return out
 
 
+# ---------------------------------------------------------------- token fitting
+OUT_RESERVE = 900               # tokens kept free for the model's answer
+
+
+def est(obj):
+    """Rough token estimate (code averages ~3 characters per token)."""
+    s = obj if isinstance(obj, str) else json.dumps(obj, default=str)
+    return len(s) // 3 + 4
+
+
+def msg_tokens(m):
+    return est(m.get("content") or "") + (est(m["tool_calls"]) if m.get("tool_calls") else 0) + 4
+
+
+def fit_history(messages, budget):
+    """Shrink old tool output first, then drop oldest turns, until history fits.
+
+    The newest tool results are protected: the model must see what it just
+    asked for, otherwise it re-calls the same tool. Mirrors JARVIS.fit_history
+    by hand because the two files must stay independent.
+    """
+    def total():
+        return sum(msg_tokens(m) for m in messages)
+
+    if total() <= budget:
+        return messages
+    tool_idx = [i for i, m in enumerate(messages) if m["role"] == "tool"]
+    protected = set(tool_idx[-2:])
+    for i, m in enumerate(messages):  # oldest first
+        if total() <= budget:
+            return messages
+        if i in protected:
+            continue
+        c = m.get("content") or ""
+        if m["role"] == "tool" and len(c) > 200 and not c.startswith("[elided"):
+            first = c.splitlines()[0][:90] if c.strip() else ""
+            m["content"] = (f"[elided {len(c)} chars of {m.get('tool_name', 'tool')} output: "
+                            f"{first}] re-run the tool if needed.")
+    while total() > budget:
+        users = [i for i, m in enumerate(messages) if m["role"] == "user"]
+        if len(users) <= 1:
+            break
+        del messages[:users[1]]
+    while total() > budget:
+        tools_only = [m for m in messages if m["role"] == "tool" and len(m["content"]) > 400]
+        if len(tools_only) > 2:
+            tools_only = tools_only[:-2]
+        if not tools_only:
+            break
+        big = max(tools_only, key=lambda m: len(m["content"]))
+        big["content"] = big["content"][:len(big["content"]) // 2] + "\n...[truncated to fit context]"
+    return messages
+
+
+def estimate_call_budget(system_text, ctx_text):
+    """Tokens available for conversation after system, volatile context, and tools."""
+    ctx_limit = state["ctx"] - OUT_RESERVE
+    budget = ctx_limit - est(system_text) - est(ctx_text) - est(TOOLS)
+    real = state.get("prompt_tokens") or 0
+    if real > ctx_limit:
+        # Trust Ollama's real count over the character estimate when it says the
+        # last prompt was already too big for the window.
+        budget -= real - ctx_limit
+    return max(800, budget)
+
+
+def fit_for_call(messages, system_text, ctx_text):
+    """Trim the conversation so the next model call fits the context window."""
+    fit_history(messages, estimate_call_budget(system_text, ctx_text))
+    return messages
+
+
 # ---------------------------------------------------------------- model calls
 def stream_reply(messages, extra=""):
+    sys_text = system_prompt()
     ctx = context_message(messages, state.get("study"), state["summary"])
     if extra:
         ctx = {"role": "system", "content": ctx["content"] + "\n\n" + extra}
-    full = ([{"role": "system", "content": system_prompt()}]
+    messages = fit_for_call(messages, sys_text, ctx["content"])
+    full = ([{"role": "system", "content": sys_text}]
             + expand_images(messages) + [ctx])
     for attempt in range(2):
         text, native, printer, thought = "", [], LivePrinter(), False

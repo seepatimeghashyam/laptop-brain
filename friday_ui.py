@@ -287,12 +287,14 @@ def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label="
             on_delta("\n\n")
         parts, native = [], []
         printer = F.LivePrinter(emit=push) if on_delta else None
+        sys_text = F.system_prompt()
         ctx = F.context_message(msgs, F.state.get("study"), summary)
         if nudges:
             ctx = {"role": "system", "content": ctx["content"] + "\n\n" + "\n".join(nudges)}
+        msgs = F.fit_for_call(msgs, sys_text, ctx["content"])
         for chunk in F.chat_stream(
             model=F.state["model"],
-            messages=([{"role": "system", "content": F.system_prompt()}]
+            messages=([{"role": "system", "content": sys_text}]
                       + msgs + [ctx]),
             tools=F.TOOLS, keep_alive=ACTIVE_KEEP_ALIVE,
             options={"num_ctx": F.state["ctx"], "temperature": F.TEMPERATURE},
