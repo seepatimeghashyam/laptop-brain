@@ -1179,20 +1179,41 @@ def memory_add(text, tags=None, source="user", pinned=False):
     return f"Saved memory {it['id']}: {it['text']}"
 
 
-def memory_forget(target):
+def _memory_candidates(items):
+    return "\n".join(f"- [{it['id']}] {it['text'][:100]}" for it in items)
+
+
+def memory_forget(target, force=False):
     target = (target or "").strip()
     if not target:
         return "ERROR: give a memory id or some text to forget."
+    if state.get("tainted") and not force:
+        return ("Blocked: untrusted web or file content entered this turn. "
+                "Memory deletion is disabled until a clean turn.")
     items = _mem_load()
-    keep, removed = [], []
-    for it in items:
-        if (it["id"] == target or it["id"].startswith(target)
-                or target.lower() in it["text"].lower()):
-            removed.append(it)
-        else:
-            keep.append(it)
+    low = target.lower()
+    exact = [it for it in items if it["id"].lower() == low]
+    if exact:
+        removed = exact
+    elif len(target) >= 6:
+        prefixed = [it for it in items if it["id"].lower().startswith(low)]
+        if len(prefixed) > 1:
+            return ("Multiple memories match that id prefix; nothing was deleted:\n"
+                    + _memory_candidates(prefixed))
+        removed = prefixed
+    else:
+        removed = []
+    if not removed:
+        if len(target) < 4:
+            return "ERROR: use a full id, an id prefix of 6+ characters, or 4+ characters of text."
+        text_matches = [it for it in items if low in it["text"].lower()]
+        if len(text_matches) > 1:
+            return ("Multiple memories match that text; nothing was deleted. "
+                    "Pick one by id:\n" + _memory_candidates(text_matches))
+        removed = text_matches
     if not removed:
         return f"No memory matched '{target}'."
+    keep = [it for it in items if it not in removed]
     _MEM_CACHE["items"] = keep
     _mem_write()
     return "Forgot: " + "; ".join(it["text"][:80] for it in removed)
@@ -2572,7 +2593,7 @@ def handle_slash(cmd):
         elif low.startswith("add "):
             print(memory_add(sub[4:]))
         elif low.startswith("forget "):
-            print(memory_forget(sub[7:]))
+            print(memory_forget(sub[7:], force=True))
         elif low in ("", "list", "show"):
             print(read_memory())
             print(memory_stats())

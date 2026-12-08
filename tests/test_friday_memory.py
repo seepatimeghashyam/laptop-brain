@@ -109,3 +109,49 @@ def test_memory_stats_reports_average_importance(friday):
     friday.memory_add("User prefers dark mode")
 
     assert "avg importance" in friday.memory_stats()
+
+
+def test_forget_rejects_a_one_character_target(friday):
+    friday.memory_add("User drinks milk")
+    friday.memory_add("User likes iced milk")
+
+    out = friday.memory_forget("a")
+
+    assert "ERROR" in out
+    assert len(friday.memory_all()) == 2
+
+
+def test_forget_refuses_to_delete_multiple_text_matches(friday):
+    friday.memory_add("User drinks milk")
+    friday.memory_add("User likes iced milk")
+
+    out = friday.memory_forget("milk")
+
+    assert "Multiple memories" in out
+    assert len(friday.memory_all()) == 2
+
+
+def test_forget_accepts_an_exact_id_and_a_six_character_prefix(friday):
+    friday.memory_add("User has a cat named Miso")
+    memory_id = friday.memory_all()[0]["id"]
+
+    out = friday.memory_forget(memory_id[:6])
+
+    assert "Forgot" in out
+    assert friday.memory_all() == []
+
+    friday.memory_add("User has a dog named Pixel")
+    memory_id = friday.memory_all()[0]["id"]
+    out = friday.memory_forget(memory_id)
+
+    assert "Forgot" in out
+    assert friday.memory_all() == []
+
+
+def test_forget_requires_four_characters_for_text_matching(friday):
+    friday.memory_add("User has a cat named Miso")
+
+    out = friday.memory_forget("cat")
+
+    assert "ERROR" in out
+    assert len(friday.memory_all()) == 1
