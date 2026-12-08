@@ -106,9 +106,21 @@ throughput falls off a cliff.
 | `qwen2.5-coder:7b` | 8,192 | ~36.7 tok/s | 100% |
 | `qwen2.5-coder:7b` | **12,288** (default) | ~36.3 tok/s | 100% |
 | `qwen2.5-coder:7b` | 16,384 | ~28.6 tok/s | 87% |
-| `qwen3.5:4b` | **32,768** (default) | ~45.6 tok/s | 100% |
+| `qwen3.5:4b` | **49,152** (default) | ~48.4 tok/s | 100% |
 | `qwen3.5:4b` | 65,536 | ~45.7 tok/s | 100% |
 | `qwen3.5:4b` | 98,304 | ~39.6 tok/s | 86% |
+
+Context sweep with prompts filled to ~87% and a needle at five depths (100% GPU
+throughout, all five depths answered exactly):
+
+| Context | Generation | Free VRAM after load |
+|---|---|---|
+| 32,768 | 48.3 tok/s | 1,083 MB |
+| 43,008 | 48.7 tok/s | 976 MB |
+| 49,152 | 48.4 tok/s | 837 MB |
+
+48K is the largest size that still leaves real headroom, so it is the default;
+reproduce it with `python -m evals.ctx_bench --model qwen3.5:4b --ctx 32k 42k 48k`.
 
 Only one model fits in VRAM at a time — run JARVIS *or* FRIDAY, not both.
 > If the laptop freezes while FRIDAY is running, lower context with `/ctx 16384`

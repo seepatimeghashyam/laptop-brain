@@ -60,7 +60,7 @@ except Exception:  # keep the single-file agent usable if docs.py is absent
 # ---------------------------------------------------------------- config
 NAME = "FRIDAY"
 MODEL = "qwen3.5:4b"             # check the exact tag with: ollama list
-NUM_CTX = 32768                  # measured safe on a 6 GB GPU (100% GPU, ~45 tok/s)
+NUM_CTX = 49152                  # measured: 100% GPU, 837 MB free, 48 tok/s, 5/5 needle
 KEEP_ALIVE = "5m"                # unload quickly after idle so the laptop stays light
 TEMPERATURE = 0.3
 MAX_TOOL_ROUNDS = 10
