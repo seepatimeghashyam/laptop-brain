@@ -1,4 +1,4 @@
-"""Spoken replies must be complete, ordered, and never overlap."""
+"""Spoken replies must be complete, ordered, and never overlap (both pages)."""
 
 import json
 import re
@@ -9,47 +9,61 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-HTML = (ROOT / "friday_ui.html").read_text(encoding="utf-8")
+PAGES = ("friday_ui.html", "simple_chat.html")
 
 
-def _splitter_source():
+def _html(name):
+    return (ROOT / name).read_text(encoding="utf-8")
+
+
+def _splitter_source(html):
     body = re.search(r"function splitSpeech\(text, max = SPEECH_CHUNK\) \{.*?\n\}",
-                     HTML, re.S)
-    assert body, "splitSpeech() is gone from friday_ui.html"
+                     html, re.S)
+    assert body, "splitSpeech() is gone"
     return body.group(0)
 
 
-def _chunk_chars():
-    m = re.search(r"const SPEECH_CHUNK = (\d+);", HTML)
-    assert m, "SPEECH_CHUNK is gone from friday_ui.html"
+def _chunk_chars(html):
+    m = re.search(r"const SPEECH_CHUNK = (\d+);", html)
+    assert m, "SPEECH_CHUNK is gone"
     return int(m.group(1))
 
 
-def test_replies_are_not_truncated_before_speaking():
-    assert "slice(0, 900)" not in HTML
-    assert "async function speak(text)" in HTML
-    assert "for (const c of chunks) ttsQueue.push(c);" in HTML
+@pytest.mark.parametrize("name", PAGES)
+def test_replies_are_not_truncated_before_speaking(name):
+    html = _html(name)
+
+    assert "slice(0, 900)" not in html
+    assert "async function speak(text)" in html
+    assert "for (const c of chunks) ttsQueue.push(c);" in html
 
 
-def test_a_new_reply_replaces_the_older_voice():
-    assert "let speechToken = 0;" in HTML
-    assert "function stopSpeech(" in HTML
-    assert "const token = ++speechToken;" in HTML
+@pytest.mark.parametrize("name", PAGES)
+def test_a_new_reply_replaces_the_older_voice(name):
+    html = _html(name)
+
+    assert "let speechToken = 0;" in html
+    assert "function stopSpeech(" in html
+    assert "const token = ++speechToken;" in html
     # A stale chunk is dropped right after its fetch and after playback.
-    assert HTML.count("if (token !== speechToken) return;") >= 2
+    assert html.count("if (token !== speechToken) return;") >= 2
     # Sending a message (typed or microphone) cuts off the old reply.
-    assert "stopSpeech();                       // never talk over a new question" in HTML
+    assert "stopSpeech();                       // never talk over a new question" in html
+    # The next chunk is synthesized while the current one plays.
+    assert "let next = fetchSpeech(ttsQueue[0]);" in html
 
 
-def test_the_chunker_matches_when_run(tmp_path):
+@pytest.mark.parametrize("name", PAGES)
+def test_the_chunker_matches_when_run(name, tmp_path):
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
-    max_chars = _chunk_chars()
+    html = _html(name)
+    max_chars = _chunk_chars(html)
     script = tmp_path / "chunk.js"
     script.write_text(
         f"const SPEECH_CHUNK = {max_chars};\n"
-        + _splitter_source()
+        + _splitter_source(html)
         + r"""
 function clean(s) { return s.replace(/\s+/g, ''); }
 const long = 'word '.repeat(900).trim();          // 4499 chars, one run-on
