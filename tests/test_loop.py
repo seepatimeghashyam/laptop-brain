@@ -4,6 +4,24 @@ import os
 import shutil
 
 
+def test_cpu_name_is_probed_once(jarvis, monkeypatch):
+    calls = []
+
+    class Proc:
+        stdout = "Test CPU\n"
+
+    def fake_run(argv, **_kwargs):
+        calls.append(argv)
+        return Proc()
+
+    monkeypatch.setattr(jarvis, "_CPU_NAME", None)
+    monkeypatch.setattr(jarvis.subprocess, "run", fake_run)
+
+    assert jarvis._cpu_name() == "Test CPU"
+    assert jarvis._cpu_name() == "Test CPU"
+    assert len(calls) == 1
+
+
 def test_fit_history_protects_newest_tool_result(jarvis):
     messages = [{"role": "user", "content": "read it"}]
     for i in range(3):

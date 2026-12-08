@@ -1401,15 +1401,42 @@ def read_webpage(url):
     return f"ERROR: could not read webpage: {direct_err}"
 
 
-def system_info():
-    lines = [f"OS: {platform.platform()}", f"Working dir: {state['root']}"]
+_CPU_NAME = None
+
+
+def _cpu_name():
+    """Best-effort CPU name, computed once: PowerShell takes ~3 s and never changes."""
+    global _CPU_NAME
+    if _CPU_NAME is not None:
+        return _CPU_NAME
+    name = ""
     try:
-        cpu = subprocess.run(["powershell.exe", "-NoProfile", "-Command", "(Get-CimInstance Win32_Processor).Name"],
+        cpu = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                              "(Get-CimInstance Win32_Processor).Name"],
                              capture_output=True, text=True, check=False, timeout=10).stdout.strip()
         if cpu:
-            lines.append(f"CPU: {cpu}")
+            name = cpu
     except Exception:
         pass
+    if not name:
+        name = platform.processor().strip()
+    if not name:
+        try:
+            for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+                if line.lower().startswith("model name"):
+                    name = line.split(":", 1)[1].strip()
+                    break
+        except Exception:
+            pass
+    _CPU_NAME = name
+    return name
+
+
+def system_info():
+    lines = [f"OS: {platform.platform()}", f"Working dir: {state['root']}"]
+    cpu = _cpu_name()
+    if cpu:
+        lines.append(f"CPU: {cpu}")
     try:
         import psutil
         vm = psutil.virtual_memory()

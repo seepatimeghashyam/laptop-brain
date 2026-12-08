@@ -82,6 +82,25 @@ def test_run_command_uses_shell_argv(friday, monkeypatch):
     assert "ok" in out
 
 
+def test_cpu_name_is_probed_once(monkeypatch):
+    calls = []
+
+    class Proc:
+        stdout = "Test CPU\n"
+
+    def fake_run(argv, **_kwargs):
+        calls.append(argv)
+        return Proc()
+
+    monkeypatch.setattr(F, "_CPU_NAME", None)
+    monkeypatch.setattr(F, "IS_WINDOWS", True)
+    monkeypatch.setattr(F.subprocess, "run", fake_run)
+
+    assert F._cpu_name() == "Test CPU"
+    assert F._cpu_name() == "Test CPU"
+    assert len(calls) == 1
+
+
 def test_system_info_does_not_shell_out_off_windows(friday, monkeypatch):
     monkeypatch.setattr(F, "IS_WINDOWS", False)
 

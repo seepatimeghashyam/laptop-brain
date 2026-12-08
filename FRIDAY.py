@@ -360,8 +360,19 @@ def save_memory(note):
     return saved + "\n[UNVERIFIED: agent-written; marked in recall until the user confirms it.]"
 
 
+_CPU_NAME = None
+
+
 def _cpu_name():
-    """Best-effort CPU name without assuming a shell exists."""
+    """Best-effort CPU name without assuming a shell exists.
+
+    The name never changes, and PowerShell takes ~3 s to answer, so compute it
+    once and reuse it. The probe is still lazy: importing the agent stays fast.
+    """
+    global _CPU_NAME
+    if _CPU_NAME is not None:
+        return _CPU_NAME
+    name = ""
     if IS_WINDOWS:
         try:
             cpu = subprocess.run(
@@ -369,19 +380,21 @@ def _cpu_name():
                  "(Get-CimInstance Win32_Processor).Name"],
                 capture_output=True, text=True, check=False, timeout=10).stdout.strip()
             if cpu:
-                return cpu
+                name = cpu
         except Exception:
             pass
-    name = platform.processor().strip()
-    if name:
-        return name
-    try:
-        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
-            if line.lower().startswith("model name"):
-                return line.split(":", 1)[1].strip()
-    except Exception:
-        pass
-    return ""
+    if not name:
+        name = platform.processor().strip()
+    if not name:
+        try:
+            for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+                if line.lower().startswith("model name"):
+                    name = line.split(":", 1)[1].strip()
+                    break
+        except Exception:
+            pass
+    _CPU_NAME = name
+    return name
 
 
 def system_info():
