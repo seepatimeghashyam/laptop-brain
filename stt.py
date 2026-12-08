@@ -18,6 +18,8 @@ from pathlib import Path
 MAX_AUDIO_BYTES = 8 * 1024 * 1024
 STT_DIR = Path(__file__).resolve().parent / "models" / "stt"
 _DLL_DIRS = []
+_DLLS_ADDED = False
+_CUDA_OK = None
 
 _model = None
 _model_device = ""
@@ -52,8 +54,10 @@ def device_preference():
 
 def _add_nvidia_dll_dirs():
     """Make pip-installed CUDA wheels visible to CTranslate2 on Windows."""
-    if not sys.platform.startswith("win"):
+    global _DLLS_ADDED
+    if _DLLS_ADDED or not sys.platform.startswith("win"):
         return
+    _DLLS_ADDED = True
     for name in ("cublas", "cudnn", "cuda_runtime"):
         try:
             mod = __import__(f"nvidia.{name}", fromlist=["x"])
@@ -70,6 +74,14 @@ def _add_nvidia_dll_dirs():
 
 def cuda_runtime_ok():
     """True only when the CUDA libraries CTranslate2 needs can actually load."""
+    global _CUDA_OK
+    if _CUDA_OK is not None:
+        return _CUDA_OK
+    _CUDA_OK = _probe_cuda()
+    return _CUDA_OK
+
+
+def _probe_cuda():
     if sys.platform == "darwin":
         return False
     _add_nvidia_dll_dirs()

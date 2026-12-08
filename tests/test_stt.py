@@ -71,6 +71,32 @@ def test_device_plan_honours_cpu_and_cuda(monkeypatch):
     assert stt._device_plan()[-1] == ("cpu", "int8")
 
 
+def test_cuda_probe_is_cached(monkeypatch):
+    monkeypatch.setattr(stt, "_CUDA_OK", None)
+    monkeypatch.setattr(stt, "_DLLS_ADDED", False)
+    monkeypatch.setattr(stt.sys, "platform", "win32")
+    calls = []
+    monkeypatch.setattr(stt.ctypes, "CDLL", lambda name: calls.append(name))
+
+    assert stt.cuda_runtime_ok() is True
+    assert stt.cuda_runtime_ok() is True
+    assert calls == ["cublas64_12.dll", "cublasLt64_12.dll"]
+
+
+def test_cuda_probe_caches_a_missing_runtime(monkeypatch):
+    monkeypatch.setattr(stt, "_CUDA_OK", None)
+    monkeypatch.setattr(stt, "_DLLS_ADDED", False)
+    monkeypatch.setattr(stt.sys, "platform", "win32")
+
+    def boom(name):
+        raise OSError(name)
+
+    monkeypatch.setattr(stt.ctypes, "CDLL", boom)
+
+    assert stt.cuda_runtime_ok() is False
+    assert stt._CUDA_OK is False
+
+
 def test_auto_stays_on_cpu_without_a_cuda_runtime(monkeypatch):
     monkeypatch.delenv("FRIDAY_STT_DEVICE", raising=False)
     monkeypatch.setattr(stt, "_cuda_failed", False)
