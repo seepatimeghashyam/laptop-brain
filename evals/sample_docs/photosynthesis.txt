@@ -1,0 +1,4 @@
+# Photosynthesis
+
+Photosynthesis lets plants convert light energy into chemical energy stored in sugar.
+Chlorophyll in the leaves absorbs light, and the plant releases oxygen as a by-product.

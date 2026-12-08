@@ -1,0 +1,3 @@
+{"id": "limit-definition", "query": "value a function approaches", "expect_path_contains": "limits.txt", "expect_text_contains": "approaches"}
+{"id": "photosynthesis-energy", "query": "plants convert light into energy", "expect_path_contains": "photosynthesis.txt", "expect_text_contains": "light"}
+{"id": "no-answer", "query": "quantum chromodynamics lattice spacing", "expect_no_hits": true}

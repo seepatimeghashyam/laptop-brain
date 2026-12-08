@@ -1,0 +1,4 @@
+# Limits
+
+A limit describes the value a function approaches as its input gets closer to a point.
+Some functions never reach a value but still have a limit at that point.

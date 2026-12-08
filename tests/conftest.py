@@ -21,6 +21,7 @@ def friday(tmp_path, monkeypatch):
     monkeypatch.setattr(F, "DATA_DIR", data)
     monkeypatch.setattr(F, "MEMORY_JSON", data / "memory.json")
     monkeypatch.setattr(F, "MEMORY_FILE", tmp_path / "memory.md")
+    monkeypatch.setattr(F, "DOCS_DB", data / "docs.db")
     monkeypatch.setattr(F, "CHATS_DIR", data / "chats")
     monkeypatch.setattr(F, "STUDY_DIR", data / "study")
     monkeypatch.setattr(F, "UPLOADS_DIR", data / "uploads")

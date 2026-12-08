@@ -18,6 +18,7 @@ import json
 from pathlib import Path
 
 CASES_FILE = Path(__file__).with_name("cases.jsonl")
+DOCS_CASES_FILE = Path(__file__).with_name("docs_cases.jsonl")
 
 
 class _Fn:
@@ -123,6 +124,37 @@ def run_case(client, case):
     text, calls = _first_decision(client, case)
     passed, detail = score_case(case, text, calls)
     return {"id": case["id"], "passed": passed, "detail": detail}
+
+
+def score_retrieval(case, hits):
+    """Score retrieval alone, independent of any model answer (no model needed)."""
+    if case.get("expect_no_hits"):
+        if hits:
+            return False, f"expected no hits, got {len(hits)}"
+        return True, "correctly found nothing"
+    paths = case.get("expect_path_contains")
+    paths = paths if isinstance(paths, list) else ([paths] if paths else [])
+    texts = case.get("expect_text_contains")
+    texts = texts if isinstance(texts, list) else ([texts] if texts else [])
+    if not hits:
+        return False, "no passages retrieved"
+    if paths and not any(p.lower() in hits[0]["path"].lower() for p in paths):
+        return False, f"top hit {hits[0]['path']!r} does not match {paths}"
+    body = " ".join(h["text"].lower() for h in hits)
+    if texts and not any(t.lower() in body for t in texts):
+        return False, f"retrieved passages lack any of {texts}"
+    return True, f"top hit {hits[0]['path']}"
+
+
+def run_retrieval(conn, cases):
+    import docs
+
+    results = []
+    for case in cases:
+        hits = docs.search(conn, case["query"], k=case.get("k", 6))
+        passed, detail = score_retrieval(case, hits)
+        results.append({"id": case["id"], "passed": passed, "detail": detail})
+    return results
 
 
 def run_evals(client, cases):
