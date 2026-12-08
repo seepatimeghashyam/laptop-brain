@@ -526,6 +526,9 @@ function setState(s) {
 /* ---------- voice out ---------- */
 const ttsEl = $('tts');
 let voiceOn = true, currentVoice = '', ttsUrl = '';
+let speechToken = 0;
+const SPEECH_CHUNK = 200;   // chars per request: first words start in ~2 s
+const ttsQueue = [];
 function loadVoices() {
   fetch('/api/state', {headers: authHeaders()}).then(r => r.json()).then(d => {
     const sel = $('voiceSel');
@@ -542,28 +545,81 @@ function loadVoices() {
 }
 loadVoices();
 $('voiceSel').onchange = () => { currentVoice = $('voiceSel').value; };
-function speak(text) {
-  if (!voiceOn || !text) return;
-  const clean = text.replace(/\s+/g, ' ').slice(0, 900);
-  if (!clean) return;
-  ttsEl.pause(); ttsEl.src = '';
+function splitSpeech(text, max = SPEECH_CHUNK) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  const sentences = clean.match(/[^.!?;]+[.!?;]+["')\]]*|[^.!?;]+$/g) || [clean];
+  const out = [];
+  let cur = '';
+  for (const raw of sentences) {
+    let s = raw.trim();
+    while (s.length > max) {              // one run-on sentence: hard split
+      if (cur) { out.push(cur); cur = ''; }
+      out.push(s.slice(0, max));
+      s = s.slice(max).trim();
+    }
+    if (!s) continue;
+    if (cur && cur.length + 1 + s.length > max) { out.push(cur); cur = s; }
+    else cur = cur ? cur + ' ' + s : s;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+function stopSpeech() {
+  speechToken++;                          // any in-flight reply is now stale
+  ttsQueue.length = 0;
+  ttsEl.onended = null; ttsEl.onerror = null;
+  try { ttsEl.pause(); } catch (e) {}
+  try { ttsEl.removeAttribute('src'); ttsEl.load(); } catch (e) {}
   if (ttsUrl) { URL.revokeObjectURL(ttsUrl); ttsUrl = ''; }
-  fetch('/api/speak', {
-    method: 'POST', headers: jsonHeaders(),
-    body: JSON.stringify({ text: clean, voice: currentVoice })
-  }).then(r => {
-    if (!r.ok || r.status === 204) { if (!busy) setState('idle'); return; }
-    return r.blob();
-  }).then(blob => {
-    if (!blob) return;
+  if (speaking) { speaking = false; if (!busy) setState('idle'); }
+}
+
+function playWav(blob, token) {
+  return new Promise((resolve) => {
+    if (token !== speechToken) return resolve(false);
+    if (ttsUrl) { URL.revokeObjectURL(ttsUrl); ttsUrl = ''; }
     ttsUrl = URL.createObjectURL(blob);
+    ttsEl.onended = () => resolve(true);
+    ttsEl.onerror = () => resolve(false);
     ttsEl.src = ttsUrl;
     const p = ttsEl.play();
-    if (p && p.catch) p.catch(() => { speaking = false; if (!busy) setState('idle'); });
-    ttsEl.onended = () => { speaking = false; if (!busy) setState('idle'); };
-    ttsEl.onerror = () => { speaking = false; if (!busy) setState('idle'); };
-    speaking = true; setState('speaking');
-  }).catch(() => { speaking = false; if (!busy) setState('idle'); });
+    if (p && p.catch) p.catch(() => resolve(false));
+  });
+}
+
+async function fetchSpeech(text) {
+  try {
+    const r = await fetch('/api/speak', {
+      method: 'POST', headers: jsonHeaders(),
+      body: JSON.stringify({ text: text, voice: currentVoice })
+    });
+    if (!r.ok || r.status === 204) return null;
+    return await r.blob();
+  } catch (e) { return null; }
+}
+
+async function speak(text) {
+  const chunks = splitSpeech(text);
+  const token = ++speechToken;            // newest reply wins, older is dropped
+  ttsQueue.length = 0;
+  for (const c of chunks) ttsQueue.push(c);
+  if (!voiceOn || !chunks.length) return;
+  ttsEl.onended = null; ttsEl.onerror = null;
+  try { ttsEl.pause(); } catch (e) {}     // silence the previous reply at once
+  speaking = true; setState('speaking');
+  // Synthesize the next chunk while the current one plays: no gaps after the start.
+  let next = fetchSpeech(ttsQueue[0]);
+  while (ttsQueue.length && token === speechToken) {
+    const blob = await next;
+    if (token !== speechToken) return;
+    ttsQueue.shift();
+    next = ttsQueue.length ? fetchSpeech(ttsQueue[0]) : null;
+    if (blob) await playWav(blob, token);  // a failed chunk is skipped, not fatal
+    if (token !== speechToken) return;
+  }
+  if (token === speechToken) { speaking = false; if (!busy) setState('idle'); }
 }
 
 /* ---------- voice in ---------- */
@@ -980,6 +1036,7 @@ async function send(text) {
   if ((!text && !shot) || busy) return;
   if (!text) text = 'What is in this image? Be specific and only describe what is visible.';
   $('inp').value = '';
+  stopSpeech();                       // never talk over a new question
   const userMsg = addMsg('user', text);
   if (shot) showShot(userMsg.b, shot.url, shot.label);
   setPendingImage(null);
@@ -1064,7 +1121,7 @@ $('mute').onclick = () => {
   voiceOn = !voiceOn;
   $('mute').classList.toggle('on', voiceOn);
   $('mute').textContent = voiceOn ? '🔊' : '🔇';
-  if (!voiceOn) { try { ttsEl.pause(); } catch (e) {} }
+  if (!voiceOn) stopSpeech();
 };
 $('reset').onclick = createChat;
 $('btnNew').onclick = createChat;
@@ -1100,7 +1157,7 @@ $('closeChat').onclick = () => {
   resizeOrb();
 };
 $('openChat').onclick = openChat;
-document.addEventListener('visibilitychange', () => { if (document.hidden) { try { ttsEl.pause(); } catch (e) {} } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopSpeech(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePanels(); });
 
 /* ---------- boot ---------- */
