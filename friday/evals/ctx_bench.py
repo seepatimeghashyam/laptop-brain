@@ -33,6 +33,7 @@ FILLER = (
 CHARS_PER_TOKEN = 3.4  # fallback estimate; the run calibrates on the real model
 TARGET_FILL = 0.80     # leave room for the question, the reply, and estimate error
 DEPTHS = (0.0, 0.25, 0.5, 0.75, 0.95)
+EXTRA_OPTS = {}        # forced num_gpu / num_batch from the CLI, merged into every call
 
 
 def parse_ctx(value):
@@ -76,6 +77,7 @@ def chat(client, model, messages, **options):
     qwen3.5 is a thinking model: without think=False the token budget is spent
     on reasoning and `content` comes back empty.
     """
+    options = {**EXTRA_OPTS, **options}
     try:
         return client.chat(model=model, messages=messages, think=False,
                            keep_alive="10m", options=options)
@@ -268,7 +270,18 @@ def main(argv=None):
     ap.add_argument("--out", default=str(Path(__file__).resolve().parent / "ctx_bench_results.json"))
     ap.add_argument("--no-calibrate", action="store_true",
                     help="skip the tokenizer fit and use the fallback estimate")
+    ap.add_argument("--num-gpu", type=int, default=None,
+                    help="force this many layers onto the GPU (overrides auto-fit)")
+    ap.add_argument("--num-batch", type=int, default=None,
+                    help="smaller batch shrinks the compute buffer (default 512)")
     args = ap.parse_args(argv)
+
+    if args.num_gpu is not None:
+        EXTRA_OPTS["num_gpu"] = args.num_gpu
+    if args.num_batch is not None:
+        EXTRA_OPTS["num_batch"] = args.num_batch
+    if EXTRA_OPTS:
+        print(f"forced options: {EXTRA_OPTS}", flush=True)
 
     import ollama
 

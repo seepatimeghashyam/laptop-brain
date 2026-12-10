@@ -118,12 +118,34 @@ throughput falls off a cliff.
 
 | Model | Context | Speed | GPU |
 |---|---|---|---|
-| `qwen2.5-coder:7b` | 8,192 | ~36.7 tok/s | 100% |
-| `qwen2.5-coder:7b` | **12,288** (default) | ~36.3 tok/s | 100% |
-| `qwen2.5-coder:7b` | 16,384 | ~28.6 tok/s | 87% |
+| `qwen2.5-coder:7b` | 16,384 | 38.8 tok/s | 100% |
+| `qwen2.5-coder:7b` | 20,480 | 38.7 tok/s | 100% |
+| `qwen2.5-coder:7b` | 24,576 | 39.6 tok/s | 100% |
+| `qwen2.5-coder:7b` | 28,672 | 38.2 tok/s | 100% |
+| `qwen2.5-coder:7b` | **32,768** (default) | 38.0 tok/s | 100% |
 | `qwen3.5:4b` | **49,152** (default) | ~48.4 tok/s | 100% |
 | `qwen3.5:4b` | 65,536 | ~45.7 tok/s | 100% |
 | `qwen3.5:4b` | 98,304 | ~39.6 tok/s | 86% |
+
+The 7B rows use `OLLAMA_KV_CACHE_TYPE=q8_0`, `OLLAMA_FLASH_ATTENTION=1`,
+`OLLAMA_NUM_PARALLEL=1`, `LLAMA_ARG_FIT_TARGET=250`, and **forced `num_gpu`**.
+JARVIS derives the layer count from the model (`block_count + 1`) and forces it;
+without that, Ollama's auto-fit counts the ~560 MB CUDA context as used and stops
+at 16K — at the old 12K default it kept only 19/29 layers and ran at ~19 tok/s.
+Forcing all 29 layers holds the model's native 32K fully on the GPU at 38.0 tok/s
+with ~250-340 MB free depending on desktop load; the final probe passed all five
+needle depths. If you want more breathing room, `/ctx 28672` (28K) leaves
+~300-390 MB, `/ctx 24576` (24K) ~450-550 MB, and `/ctx 26624` (26K) sits between.
+`q4_0` KV can hold more but fails the needle probe at every depth, so it is not
+usable. Reproduce with
+`python friday/evals/ctx_bench.py --model qwen2.5-coder:7b --ctx 16k 20k 24k 28k 32k --num-gpu 29`.
+
+If VRAM is tighter than measured, JARVIS does not spill: it steps the context
+down 32K → 28K → 24K → 20K → 16K → 12K, keeping every layer on the GPU, and
+remembers the largest size that fit. It never drops below 12K; `/gpu off`
+restores Ollama's own auto-fit, and `/gpu` shows the active plan. Search is
+ripgrep-backed when `rg` is installed (the Python scanner remains as a
+fallback), and `typecheck`/`/types` runs pyright or mypy on demand.
 
 Context sweep with prompts filled to ~87% and a needle at five depths (100% GPU
 throughout, all five depths answered exactly):
@@ -190,11 +212,14 @@ Useful commands:
 
 | Command | Purpose |
 |---|---|
+| `/init` | write a starter `JARVIS.md` from the detected stack and test runner |
+| `/instructions` | show the project rules currently loaded into the prompt |
 | `/map` | one-screen project map |
 | `/plan` | current task plan |
 | `/lessons` | mistakes it recorded and learned from |
 | `/index [all]` | digest code files (source first; `all` ignores the 40-file cap) |
 | `/test [on\|off]` | run tests now, or toggle automatic tests after edits |
+| `/types [path]` | run pyright (or mypy) on a file or folder |
 | `/study <path>` | legacy copy of the study engine; FRIDAY owns study mode now |
 | `/study next`, `/study off` | advance / end a study session |
 | `/bestofn 3` | sample 3 replies, keep the best |
@@ -202,12 +227,22 @@ Useful commands:
 | `/autocommit on\|off` | checkpoint edited files (off by default; refuses dirty files) |
 | `/debug on\|off` | show tracebacks instead of a generic error |
 | `/ctx 32768` | override context size |
+| `/gpu [on\|off\|auto]` | force every model layer onto the GPU (on), let Ollama auto-fit (off/auto), or show the current plan |
 | `/speak on` | speak replies (needs `pyttsx3`) |
 | `!<cmd>` | run a shell command directly |
 
+**Project rules.** JARVIS reads `JARVIS.md`, then `AGENTS.md`, then `CLAUDE.md`
+from the project root (first one found) into the stable part of the system
+prompt, capped at 4,000 characters. That is where you put the test command, the
+layout, the conventions, and the "never touch this" list — the same idea as
+Codex's `AGENTS.md` and Claude Code's `CLAUDE.md`, and existing files are picked
+up unchanged. `/init` writes a starter `JARVIS.md` from the detected stack and
+test runner; `/instructions` shows what is loaded. Edits to the file are picked
+up on the next turn.
+
 Key tools it can call: `read_file`, `read_symbol`, `search_code`, `edit_file`,
 `replace_symbol`, `edit_symbol`, `ask_file`, `run_command`, `run_tests`,
-`web_search`, `read_webpage`, `note`.
+`typecheck`, `web_search`, `read_webpage`, `note`.
 
 Edits preserve the file's original newline style and encoding, binary files are
 rejected with a clear message, and every write is snapshotted for `/undo`.

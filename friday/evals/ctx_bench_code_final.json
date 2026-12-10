@@ -1,0 +1,141 @@
+{
+  "model": "qwen2.5-coder:7b",
+  "rows": [
+    {
+      "ctx": 12288,
+      "ok": true,
+      "speed": {
+        "gen_tokens": 30,
+        "gen_tps": 38.1,
+        "ttft_s": 0.18,
+        "total_s": 5.4
+      },
+      "ps": {
+        "processor": "100% GPU",
+        "context": 12288
+      },
+      "vram": [
+        5028,
+        893
+      ],
+      "probes": [
+        {
+          "depth": 0.0,
+          "passed": true,
+          "answer": "FALCON-7391",
+          "prompt_tokens": 10592,
+          "fill": 0.862,
+          "prompt_tps": 1566.2,
+          "total_s": 7.1
+        },
+        {
+          "depth": 0.25,
+          "passed": true,
+          "answer": "FALCON-7391",
+          "prompt_tokens": 10592,
+          "fill": 0.862,
+          "prompt_tps": 1559.8,
+          "total_s": 7.3
+        },
+        {
+          "depth": 0.5,
+          "passed": true,
+          "answer": "FALCON-7391",
+          "prompt_tokens": 10592,
+          "fill": 0.862,
+          "prompt_tps": 1963.4,
+          "total_s": 5.9
+        },
+        {
+          "depth": 0.75,
+          "passed": true,
+          "answer": "FALCON-7391",
+          "prompt_tokens": 10592,
+          "fill": 0.862,
+          "prompt_tps": 2782.0,
+          "total_s": 4.4
+        },
+        {
+          "depth": 0.95,
+          "passed": true,
+          "answer": "FALCON-7391",
+          "prompt_tokens": 10592,
+          "fill": 0.862,
+          "prompt_tps": 5191.8,
+          "total_s": 2.4
+        }
+      ],
+      "passed": 5,
+      "precision": 1.0
+    },
+    {
+      "ctx": 16384,
+      "ok": true,
+      "speed": {
+        "gen_tokens": 30,
+        "gen_tps": 37.8,
+        "ttft_s": 0.18,
+        "total_s": 4.5
+      },
+      "ps": {
+        "processor": "100% GPU",
+        "context": 16384
+      },
+      "vram": [
+        5158,
+        763
+      ],
+      "probes": [
+        {
+          "depth": 0.0,
+          "passed": true,
+          "answer": "FALCON-7391",
+          "prompt_tokens": 14141,
+          "fill": 0.863,
+          "prompt_tps": 1458.7,
+          "total_s": 10.1
+        },
+        {
+          "depth": 0.25,
+          "passed": true,
+          "answer": "FALCON-7391",
+          "prompt_tokens": 14141,
+          "fill": 0.863,
+          "prompt_tps": 1470.9,
+          "total_s": 10.2
+        },
+        {
+          "depth": 0.5,
+          "passed": true,
+          "answer": "FALCON-7391",
+          "prompt_tokens": 14141,
+          "fill": 0.863,
+          "prompt_tps": 1852.4,
+          "total_s": 8.2
+        },
+        {
+          "depth": 0.75,
+          "passed": true,
+          "answer": "FALCON-7391",
+          "prompt_tokens": 14141,
+          "fill": 0.863,
+          "prompt_tps": 2635.1,
+          "total_s": 5.9
+        },
+        {
+          "depth": 0.95,
+          "passed": true,
+          "answer": "FALCON-7391",
+          "prompt_tokens": 14141,
+          "fill": 0.863,
+          "prompt_tps": 4849.5,
+          "total_s": 3.3
+        }
+      ],
+      "passed": 5,
+      "precision": 1.0
+    }
+  ],
+  "recommended_ctx": 16384,
+  "tokens_per_char": 0.16666666666666666
+}

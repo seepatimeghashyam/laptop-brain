@@ -1,0 +1,131 @@
+{
+  "model": "qwen2.5-coder:7b",
+  "rows": [
+    {
+      "ctx": 16384,
+      "ok": false,
+      "speed": {
+        "gen_tokens": 39,
+        "gen_tps": 39.1,
+        "ttft_s": 0.15,
+        "total_s": 4.4
+      },
+      "ps": {
+        "processor": "100% GPU",
+        "context": 16384
+      },
+      "vram": [
+        4897,
+        1024
+      ],
+      "probes": [
+        {
+          "depth": 0.5,
+          "passed": false,
+          "answer": "Entry entry entry entry entry entry entry entry entry entry entry entry entry en",
+          "prompt_tokens": 14141,
+          "fill": 0.863,
+          "prompt_tps": 1518.8,
+          "total_s": 10.5
+        }
+      ],
+      "passed": 0,
+      "precision": 0.0
+    },
+    {
+      "ctx": 24576,
+      "ok": false,
+      "speed": {
+        "gen_tokens": 39,
+        "gen_tps": 38.9,
+        "ttft_s": 0.14,
+        "total_s": 4.6
+      },
+      "ps": {
+        "processor": "100% GPU",
+        "context": 24576
+      },
+      "vram": [
+        5039,
+        882
+      ],
+      "probes": [
+        {
+          "depth": 0.5,
+          "passed": false,
+          "answer": "The inventory inventory inventory is not unusual with.",
+          "prompt_tokens": 21278,
+          "fill": 0.866,
+          "prompt_tps": 1358.2,
+          "total_s": 16.1
+        }
+      ],
+      "passed": 0,
+      "precision": 0.0
+    },
+    {
+      "ctx": 32768,
+      "ok": false,
+      "speed": {
+        "gen_tokens": 43,
+        "gen_tps": 33.8,
+        "ttft_s": 0.18,
+        "total_s": 5.4
+      },
+      "ps": {
+        "processor": "CPU (spilled)",
+        "context": 32768
+      },
+      "vram": [
+        5074,
+        847
+      ],
+      "probes": [
+        {
+          "depth": 0.5,
+          "passed": false,
+          "answer": "is the last of the document. the...",
+          "prompt_tokens": 28415,
+          "fill": 0.867,
+          "prompt_tps": 1197.2,
+          "total_s": 24.5
+        }
+      ],
+      "passed": 0,
+      "precision": 0.0
+    },
+    {
+      "ctx": 40960,
+      "ok": false,
+      "speed": {
+        "gen_tokens": 43,
+        "gen_tps": 33.8,
+        "ttft_s": 0.18,
+        "total_s": 5.4
+      },
+      "ps": {
+        "processor": "CPU (spilled)",
+        "context": 32768
+      },
+      "vram": [
+        5074,
+        847
+      ],
+      "probes": [
+        {
+          "depth": 0.5,
+          "passed": false,
+          "answer": "",
+          "prompt_tokens": 16386,
+          "fill": 0.4,
+          "prompt_tps": 1407.8,
+          "total_s": 11.9
+        }
+      ],
+      "passed": 0,
+      "precision": 0.0
+    }
+  ],
+  "recommended_ctx": 16384,
+  "tokens_per_char": 0.16666666666666666
+}

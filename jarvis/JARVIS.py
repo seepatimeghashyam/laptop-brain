@@ -19,8 +19,9 @@ The idea: the model only does short, focused steps. Everything else is plain cod
 Commands:
   /project <path>   open a project (creates the folder if missing, builds memory in .jarvis/)
   /index            let the model write a one-line digest per file (shown in the map, cached)
-  /map  /plan  /notes  /lessons  /tokens  /tools  /undo  /diff  /test  /git [init|log|status]
-  /model <name>  /ctx <n>  /bench  /confirm on|off  /speak on|off  /memory  /clear  /cd <path>
+  /map  /plan  /notes  /lessons  /tokens  /tools  /undo  /diff  /test  /types  /git [init|log|status]
+  /init  /instructions  write / show the project rules (JARVIS.md, AGENTS.md, CLAUDE.md)
+  /model <name>  /ctx <n>  /gpu [on|off|auto]  /bench  /confirm on|off  /speak on|off  /memory  /clear  /cd <path>
   /bestofn <n>      sample n replies per turn and keep the best (1 = off)
   !<cmd>            run a shell command directly (no model)
   exit
@@ -51,7 +52,15 @@ from urllib.request import Request, urlopen
 # ---------------------------------------------------------------- config
 NAME = "JARVIS"
 MODEL = "qwen2.5-coder:7b"
-NUM_CTX = 12288             # measured: 100% GPU at same speed as 8K; 14336+ offloads to CPU
+NUM_CTX = 32768             # native max for qwen2.5-coder:7b; measured 100% GPU at
+                            # 37.1 tok/s with 294 MB free (q8_0 KV + forced 29 layers).
+                            # Auto-fit alone stops at 16K; the force is what buys 32K.
+# Ollama's auto-fit counts the ~560 MB CUDA context as used and stops adding
+# layers even when hundreds of MB are free. Forcing the model's real layer count
+# (transformer blocks + output) keeps 16K-32K fully on the GPU. -1 = detect,
+# 0 = let Ollama decide, N = force N layers. Override with JARVIS_NUM_GPU.
+_env_gpu = os.environ.get("JARVIS_NUM_GPU", "").strip()
+NUM_GPU = int(_env_gpu) if _env_gpu not in ("", "-1") else None
 OUT_RESERVE = 900           # tokens kept free for the model's answer
 KEEP_ALIVE = "30m"
 TEMPERATURE = 0.2
@@ -63,9 +72,14 @@ TEST_TIMEOUT = 180
 MAX_TEST_RETRIES = 2        # auto-run tests after edits, give the model this many fixes
 AUTO_COMMIT = False         # opt in with /autocommit on; never sweep up the user's dirty files
 BEST_OF_N = 1               # sample N replies and pick the best (toggle with /bestofn N)
-SUB_CTX = NUM_CTX           # keep equal to NUM_CTX so ask_file doesn't force a model reload
+CTX_STEP = 4096             # VRAM fallback granularity: 32K -> 28K -> 24K -> 20K -> 16K -> 12K
+CTX_FLOOR = 12288           # never drop below this, even when the GPU is busy
 AUTO_LESSONS = True         # record mistakes that were later fixed in .jarvis/lessons.md
 MAX_FILE_BYTES = 1_000_000
+# Project conventions, read from the repo root. JARVIS.md wins, then AGENTS.md
+# (Codex/Goose convention), then CLAUDE.md, so existing projects just work.
+INSTRUCTION_FILES = ("JARVIS.md", "AGENTS.md", "CLAUDE.md")
+INSTRUCTION_MAX = 4000      # chars; conventions are prompt, not code, so keep them tight
 
 IGNORE_DIRS = {".git", "node_modules", "__pycache__", "venv", ".venv", "env", "dist", "build", ".jarvis",
                ".idea", ".vscode", ".next", "target", "bin", "obj", ".mypy_cache", ".pytest_cache"}
@@ -97,7 +111,8 @@ state = {"root": Path.cwd(), "confirm": False, "speak": False, "model": MODEL, "
          "task": "", "log": [], "edited": [], "undo": [], "tools": [], "edit_mode": False,
          "web_on": False, "sys_on": False, "last_user": "", "last_urls": [], "best_of_n": BEST_OF_N,
          "auto_commit": AUTO_COMMIT, "dirty_before": set(), "tainted": False, "test_on": True,
-         "debug": False, "prompt_tokens": 0, "eval_tokens": 0, "study": None}
+         "debug": False, "prompt_tokens": 0, "eval_tokens": 0, "study": None,
+         "num_gpu": NUM_GPU, "gpu_checked": None}
 
 
 class _LazyClient:
@@ -118,6 +133,100 @@ class _LazyClient:
 
 
 client = _LazyClient("http://localhost:11434")
+
+_GPU_LAYERS = {}
+
+
+def model_gpu_layers(model=None):
+    """How many layers to ask for: transformer blocks plus the output layer."""
+    model = model or state["model"]
+    if model in _GPU_LAYERS:
+        return _GPU_LAYERS[model]
+    n = None
+    try:
+        info = client.show(model).modelinfo or {}
+        blocks = next((int(v) for k, v in info.items() if k.endswith(".block_count")), None)
+        if blocks:
+            n = blocks + 1
+    except Exception:
+        n = None
+    _GPU_LAYERS[model] = n
+    return n
+
+
+def gpu_options(options=None):
+    """Merge the forced layer count into an Ollama options dict."""
+    out = dict(options or {})
+    if state.get("num_gpu"):
+        out["num_gpu"] = state["num_gpu"]
+    return out
+
+
+def _looks_like_oom(err):
+    text = str(err).lower()
+    return any(w in text for w in ("out of memory", "failed to allocate", "alloc",
+                                   "cuda", "buffer", "cannot fit", "insufficient",
+                                   "failed to load", "unexpectedly stopped"))
+
+
+def ctx_ladder(start=None, floor=None):
+    """Context sizes to try, largest first: 32K, 28K, 24K ... down to the floor."""
+    start = int(start or state["ctx"])
+    floor = min(int(floor or CTX_FLOOR), start)
+    out, c = [], start
+    while c > floor:
+        out.append(c)
+        c -= CTX_STEP
+    out.append(floor)
+    return out
+
+
+def _probe_ctx(ctx, layers):
+    """Load the model at ctx with all layers forced. Raises if it will not fit."""
+    client.chat(model=state["model"],
+                messages=[{"role": "user", "content": "ok"}],
+                keep_alive=KEEP_ALIVE,
+                options={"num_ctx": ctx, "num_gpu": layers,
+                         "num_predict": 1, "temperature": 0.0})
+
+
+def ensure_gpu_plan():
+    """Pick the largest context that fits on the GPU with every layer forced.
+
+    Ollama's auto-fit leaves a large CUDA context out of its budget, so it
+    offloads the last layers even though the card has room. Forcing num_gpu
+    keeps full speed. If the requested context does not fit, step down the
+    ladder (32K -> 28K -> 24K ...) instead of spilling to CPU, and remember the
+    highest size that worked. Only runs again when the model, context, or GPU
+    mode changes.
+    """
+    key = (state["model"], state["ctx"], state.get("num_gpu"))
+    if state.get("gpu_checked") == key:
+        return
+    if state.get("num_gpu") is None:
+        state["num_gpu"] = model_gpu_layers()
+    if not state.get("num_gpu"):
+        state["gpu_checked"] = key
+        return
+    for ctx in ctx_ladder():
+        try:
+            _probe_ctx(ctx, state["num_gpu"])
+        except Exception as e:
+            if not _looks_like_oom(e):
+                raise
+            continue
+        if ctx != state["ctx"]:
+            print(f"\n  [gpu] ctx {state['ctx']} did not fit; using {ctx} with "
+                  f"{state['num_gpu']} layers on the GPU", flush=True)
+            state["ctx"] = ctx
+            _VOLATILE_CACHE.update(key=None, t=0.0, text="")
+        state["gpu_checked"] = (state["model"], state["ctx"], state["num_gpu"])
+        return
+    # Not even the floor fits with forced layers: let Ollama auto-fit at the floor.
+    print(f"\n  [gpu] no forced plan fits down to {CTX_FLOOR}; using auto-fit", flush=True)
+    state["ctx"] = CTX_FLOOR
+    state["num_gpu"] = 0
+    state["gpu_checked"] = (state["model"], state["ctx"], 0)
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -541,8 +650,54 @@ def read_symbol(path, name):
     return f"ERROR: symbol '{name}' not found in {rel(p)}.{hint}"
 
 
+def _rg_search(pattern, base, limit=40):
+    """ripgrep-backed search. Returns None when rg is unavailable, so callers fall back."""
+    rg = shutil.which("rg")
+    if not rg:
+        return None
+    cmd = [rg, "--json", "-i", "--no-messages", "--max-filesize", "1M",
+           "--max-count", str(limit)]
+    for d in (".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".jarvis"):
+        cmd += ["-g", f"!{d}/**"]
+    cmd += ["--", pattern, str(base)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, check=False,
+                           encoding="utf-8", errors="replace", timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode not in (0, 1):
+        return None
+    hits = []
+    for line in r.stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("type") != "match":
+            continue
+        data = ev.get("data") or {}
+        raw = (data.get("path") or {}).get("text")
+        line_no = data.get("line_number")
+        text = ((data.get("lines") or {}).get("text") or "").rstrip("\r\n")
+        if raw and line_no:
+            hits.append(f"{rel(Path(raw))}:{line_no}: {text.strip()[:160]}")
+        if len(hits) >= limit:
+            break
+    return hits
+
+
 def search_code(pattern, path="."):
     base = resolve(path)
+    if not base.exists():
+        return f"ERROR: not found: {base}"
+    fast = _rg_search(pattern, base)
+    if fast is not None:
+        if not fast:
+            return f"No matches for '{pattern}'."
+        out = "\n".join(fast)
+        if len(fast) >= 40:
+            out += "\n(+more matches; narrow the pattern or path)"
+        return cap(out)
     try:
         rx = re.compile(pattern, re.IGNORECASE)
     except re.error:
@@ -670,6 +825,51 @@ def check_file(p):
         return f"CHECK FAILED: invalid JSON line {e.lineno}: {e.msg}"
     except Exception:
         return ""
+
+
+def type_check(path="."):
+    """Run pyright (preferred) or mypy and return concise errors."""
+    target = resolve(path or state["root"])
+    if not target.exists():
+        return f"ERROR: not found: {target}"
+    pyright = shutil.which("pyright")
+    if pyright:
+        try:
+            r = subprocess.run([pyright, "--outputjson", str(target)], capture_output=True,
+                               text=True, check=False, timeout=90,
+                               encoding="utf-8", errors="replace")
+            try:
+                data = json.loads(r.stdout or "{}")
+            except json.JSONDecodeError:
+                return cap("TYPE: pyright failed:\n" + ((r.stdout or "") + (r.stderr or "")), 1200)
+            diags = [d for d in data.get("generalDiagnostics", [])
+                     if d.get("severity") == "error"]
+            if not diags:
+                return "TYPE: pyright found no errors."
+            rows = []
+            for d in diags[:15]:
+                start = (d.get("range") or {}).get("start") or {}
+                rows.append(f"{rel(Path(d.get('file', '')))}:{int(start.get('line', 0)) + 1}: "
+                            f"{(d.get('message') or '').strip()[:200]}")
+            more = f"\n(+{len(diags) - 15} more)" if len(diags) > 15 else ""
+            return cap("TYPE: pyright errors:\n" + "\n".join(rows) + more, 2000)
+        except Exception as e:
+            return f"TYPE: pyright failed: {e}"
+    mypy = shutil.which("mypy")
+    if mypy:
+        try:
+            r = subprocess.run([mypy, "--no-error-summary", "--show-column-numbers", str(target)],
+                               capture_output=True, text=True, check=False, timeout=90,
+                               encoding="utf-8", errors="replace")
+            lines = [ln for ln in ((r.stdout or "") + (r.stderr or "")).splitlines()
+                     if ": error:" in ln]
+            if not lines:
+                return "TYPE: mypy found no errors."
+            more = f"\n(+{len(lines) - 15} more)" if len(lines) > 15 else ""
+            return cap("TYPE: mypy errors:\n" + "\n".join(ln[:240] for ln in lines[:15]) + more, 2000)
+        except Exception as e:
+            return f"TYPE: mypy failed: {e}"
+    return "TYPE: neither pyright nor mypy is installed. `pip install pyright` (or mypy)."
 
 
 def make_diff(old, new):
@@ -1176,11 +1376,13 @@ def note(text, kind="note"):
 
 # ---------------------------------------------------------------- sub-context queries + lessons
 def _sub_chat(system, user, max_tokens=700):
+    ensure_gpu_plan()
     r = client.chat(model=state["model"],
                     messages=[{"role": "system", "content": system},
                               {"role": "user", "content": user}],
                     keep_alive=KEEP_ALIVE,
-                    options={"num_ctx": SUB_CTX, "temperature": 0.1, "num_predict": max_tokens})
+                    options=gpu_options({"num_ctx": state["ctx"], "temperature": 0.1,
+                                         "num_predict": max_tokens}))
     return (r.message.content or "").strip()
 
 
@@ -1497,6 +1699,7 @@ CORE_TOOLS = [
     _tool("run_command", f"Run a {'PowerShell' if os.name == 'nt' else 'shell'} command in the project folder.",
           {"command": ""}, ["command"]),
     _tool("run_tests", "Run the project's pytest suite and return pass/fail output.", {}),
+    _tool("typecheck", "Run pyright/mypy on a file or folder and return type errors.", {"path": ""}),
     _tool("plan_set", "Save an ordered step plan.", {"steps": ("array", "")}, ["steps"]),
     _tool("plan_done", "Mark plan step done.", {"n": ("integer", "")}, ["n"]),
     _tool("note", "Save lasting info. kind: note | brief | memory | lesson (memory only if user asks).",
@@ -1555,6 +1758,7 @@ DISPATCH = {
     "write_file": lambda a: write_file(a["path"], a["content"], a.get("append", "false")),
     "run_command": lambda a: run_command(a["command"], a.get("timeout")),
     "run_tests": lambda a: run_tests() or "No tests detected (pytest).",
+    "typecheck": lambda a: type_check(a.get("path", ".")),
     "plan_set": lambda a: plan_set(a["steps"]),
     "plan_done": lambda a: plan_done(a["n"]),
     "note": lambda a: note(a["text"], a.get("kind", "note")),
@@ -1823,17 +2027,45 @@ def top_level(root):
     return cap(", ".join(names[:30]), 400)
 
 
+_INSTRUCTION_CACHE = {"key": None, "text": ""}
+
+
+def instruction_path(root=None):
+    """First of JARVIS.md / AGENTS.md / CLAUDE.md that exists in the project root."""
+    root = Path(root or state["root"])
+    return next((root / name for name in INSTRUCTION_FILES if (root / name).is_file()), None)
+
+
+def project_instructions(root=None):
+    """Project conventions as a prompt block, cached until the file changes."""
+    path = instruction_path(root)
+    try:
+        key = (str(path), path.stat().st_mtime_ns) if path else None
+    except OSError:
+        key = None
+    if key == _INSTRUCTION_CACHE["key"]:
+        return _INSTRUCTION_CACHE["text"]
+    text = ""
+    if path:
+        body = read_small(path, INSTRUCTION_MAX, tail=False).strip()
+        if body:
+            text = (f"[PROJECT INSTRUCTIONS - {path.name}]\n{body}\n"
+                    f"[END PROJECT INSTRUCTIONS]")
+    _INSTRUCTION_CACHE.update(key=key, text=text)
+    return text
+
+
 def system_prompt():
     """Stable prefix. Keep it byte-identical during a session so Ollama can reuse its prompt cache."""
     shell = "PowerShell" if os.name == "nt" else "bash"
     who = f"{USER_NAME} ({USER_NOTE})" if USER_NOTE else USER_NAME
-    return f"""You are {NAME}, the personal AI of {who}, running on a {platform.system()} machine - a coding agent AND a general assistant. Sharp, direct, a little witty, never sycophantic. Greet briefly in your own words; never copy an example greeting.
+    prompt = f"""You are {NAME}, the personal AI of {who}, running on a {platform.system()} machine - a coding agent AND a general assistant. Sharp, direct, a little witty, never sycophantic. Greet briefly in your own words; never copy an example greeting.
 
 CAPABILITIES - you HAVE these, so never claim you cannot:
 - Read and edit the project: project_map, outline, read_file, read_symbol, search_code, find_files, edit_file, replace_lines, insert_after, write_file.
 - Python structure-aware edits: replace_symbol(path, name, source) swaps a whole function/class; edit_symbol(path, name, body) swaps just its body. Use these instead of fragile text matching.
 - Deep reading without bloating context: ask_file(path, question[, symbol]) analyzes a file in a separate small context and returns a short answer.
-- Run things: run_command ({shell}), run_tests.
+- Run things: run_command ({shell}), run_tests, typecheck (pyright/mypy on a file or folder).
 - The internet: web_search(query) does a real search; read_webpage(url) fetches a real page's text. You CAN browse. Never say "I can't access websites" - call read_webpage instead.
 - Learn about this machine: system_info.
 
@@ -1855,6 +2087,8 @@ STYLE: be concise. Default to under ~150 words; at most 5 bullets unless the use
 ACTUALLY CALL the tools yourself. Never reply with a code block that just shows a command for the user to run, and never write <tool_response>. When finished, say briefly what you did and how to run it.
 
 [PROJECT] {state['root']}"""
+    rules = project_instructions()
+    return prompt + ("\n\n" + rules if rules else "")
 
 
 _VOLATILE_CACHE = {"key": None, "t": 0.0, "text": ""}
@@ -1959,11 +2193,12 @@ def build_request(messages):
 
 
 def stream_reply(messages):
+    ensure_gpu_plan()
     req, tools = build_request(messages)
     text, native, printer = "", [], LivePrinter()
     stream = client.chat(model=state["model"], messages=req, tools=tools, stream=True,
                          keep_alive=KEEP_ALIVE,
-                         options={"num_ctx": state["ctx"], "temperature": TEMPERATURE})
+                         options=gpu_options({"num_ctx": state["ctx"], "temperature": TEMPERATURE}))
     for chunk in stream:
         m = chunk.message
         if m.content:
@@ -1982,10 +2217,11 @@ def stream_reply(messages):
 
 def collect_reply(messages, temperature=None):
     """Non-streaming single sample (used by best-of-N)."""
+    ensure_gpu_plan()
     req, tools = build_request(messages)
     r = client.chat(model=state["model"], messages=req, tools=tools, keep_alive=KEEP_ALIVE,
-                    options={"num_ctx": state["ctx"],
-                             "temperature": TEMPERATURE if temperature is None else temperature})
+                    options=gpu_options({"num_ctx": state["ctx"],
+                                         "temperature": TEMPERATURE if temperature is None else temperature}))
     if getattr(r, "prompt_eval_count", None):
         state["prompt_tokens"] = r.prompt_eval_count
     if getattr(r, "eval_count", None):
@@ -2089,6 +2325,47 @@ def init_project():
         print("  Tip: run /git init to enable checkpoint memory (auto-commit after verified edits).")
 
 
+_INIT_TEMPLATE = """# {name} - project instructions for JARVIS
+
+<!-- Read at the start of every session. Keep it short: commands, layout, rules. -->
+
+## What this is
+{stack}
+
+## Commands
+- Test: {test}
+- Run: (fill in)
+- Lint: (fill in)
+
+## Layout / entry points
+- (fill in the 3-5 files that matter)
+
+## Conventions
+- (style, naming, patterns to copy)
+
+## Never
+- (e.g. edit generated files, touch secrets, change migrations)
+"""
+
+
+def write_project_instructions():
+    """Create a starter JARVIS.md from what can be detected, like Claude's /init."""
+    root = state["root"]
+    existing = instruction_path(root)
+    if existing:
+        print(f"{existing.name} already exists: {existing}")
+        return
+    cmd = test_command()
+    body = _INIT_TEMPLATE.format(
+        name=root.name or "project",
+        stack=detect_stack(root),
+        test=" ".join(cmd) if cmd else "no test runner detected",
+    )
+    target = root / INSTRUCTION_FILES[0]
+    target.write_text(body, encoding="utf-8")
+    print(f"Wrote {target.name}. Fill in commands and conventions; it is loaded on the next turn.")
+
+
 def has_code_files(root):
     try:
         return any(p.suffix.lower() in SOURCE_EXT for p in iter_files(root, limit=200))
@@ -2108,6 +2385,7 @@ def set_root(path, init=True):
                  web_on=False, sys_on=False, reset=True)
     state["tools"] = select_tools("")
     _VOLATILE_CACHE.update(key=None, t=0.0, text="")
+    _INSTRUCTION_CACHE.update(key=None, text="")
     if init and (has_code_files(p) or (p / ".jarvis").exists()):
         init_project()
     elif init:
@@ -2351,7 +2629,11 @@ def study_command(arg):
 def handle_slash(cmd):
     parts = cmd.split(maxsplit=1)
     c, arg = parts[0].lower(), (parts[1].strip() if len(parts) > 1 else "")
-    if c == "/project":
+    if c == "/init":
+        write_project_instructions()
+    elif c == "/instructions":
+        print(project_instructions() or "(no JARVIS.md / AGENTS.md / CLAUDE.md found)")
+    elif c == "/project":
         set_root(arg or ".", init=True)
     elif c == "/cd":
         set_root(arg or "~", init=False)
@@ -2379,6 +2661,8 @@ def handle_slash(cmd):
         else:
             res = run_tests()
             print(res if res is not None else "No tests detected (pytest/npm).")
+    elif c == "/types":
+        print(type_check(arg or "."))
     elif c == "/git":
         sub = arg.lower()
         if sub == "init":
@@ -2406,11 +2690,26 @@ def handle_slash(cmd):
     elif c == "/model":
         if arg:
             state["model"] = arg
+            state["num_gpu"] = NUM_GPU       # re-detect for the new model
+            state["gpu_checked"] = None
         print(f"Model: {state['model']}")
     elif c == "/ctx":
         if arg.isdigit():
             state["ctx"] = int(arg)
+            state["gpu_checked"] = None      # re-check that the forced layers fit
         print(f"Context: {state['ctx']}")
+    elif c == "/gpu":
+        sub = arg.lower()
+        if sub in ("off", "auto"):
+            state["num_gpu"] = 0             # let Ollama's auto-fit decide
+            state["gpu_checked"] = None
+        elif sub in ("on", "force"):
+            state["num_gpu"] = None
+            state["gpu_checked"] = None
+            ensure_gpu_plan()
+        forced = state.get("num_gpu")
+        print(f"GPU layers: {forced if forced else 'auto'} | model total: "
+              f"{model_gpu_layers() or '?'} | ctx {state['ctx']}")
     elif c == "/confirm":
         state["confirm"] = arg.lower() == "on"
         print(f"Confirm mode: {'ON' if state['confirm'] else 'OFF (full auto)'}")

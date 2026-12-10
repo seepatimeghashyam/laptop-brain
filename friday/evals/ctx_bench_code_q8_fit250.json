@@ -1,0 +1,162 @@
+{
+  "model": "qwen2.5-coder:7b",
+  "rows": [
+    {
+      "ctx": 12288,
+      "ok": true,
+      "speed": {
+        "gen_tokens": 30,
+        "gen_tps": 38.3,
+        "ttft_s": 0.19,
+        "total_s": 4.8
+      },
+      "ps": {
+        "processor": "100% GPU",
+        "context": 12288
+      },
+      "vram": [
+        5031,
+        890
+      ],
+      "probes": [
+        {
+          "depth": 0.5,
+          "passed": true,
+          "answer": "FALCON-7391",
+          "prompt_tokens": 10592,
+          "fill": 0.862,
+          "prompt_tps": 1572.0,
+          "total_s": 7.1
+        }
+      ],
+      "passed": 1,
+      "precision": 1.0
+    },
+    {
+      "ctx": 16384,
+      "ok": true,
+      "speed": {
+        "gen_tokens": 30,
+        "gen_tps": 37.7,
+        "ttft_s": 0.2,
+        "total_s": 4.9
+      },
+      "ps": {
+        "processor": "100% GPU",
+        "context": 16384
+      },
+      "vram": [
+        5217,
+        704
+      ],
+      "probes": [
+        {
+          "depth": 0.5,
+          "passed": true,
+          "answer": "FALCON-7391",
+          "prompt_tokens": 14141,
+          "fill": 0.863,
+          "prompt_tps": 1480.7,
+          "total_s": 9.9
+        }
+      ],
+      "passed": 1,
+      "precision": 1.0
+    },
+    {
+      "ctx": 20480,
+      "ok": true,
+      "speed": {
+        "gen_tokens": 30,
+        "gen_tps": 32.7,
+        "ttft_s": 0.2,
+        "total_s": 5.9
+      },
+      "ps": {
+        "processor": "CPU (spilled)",
+        "context": 20480
+      },
+      "vram": [
+        5189,
+        732
+      ],
+      "probes": [
+        {
+          "depth": 0.5,
+          "passed": true,
+          "answer": "FALCON-7391",
+          "prompt_tokens": 17729,
+          "fill": 0.866,
+          "prompt_tps": 1333.8,
+          "total_s": 13.8
+        }
+      ],
+      "passed": 1,
+      "precision": 1.0
+    },
+    {
+      "ctx": 24576,
+      "ok": true,
+      "speed": {
+        "gen_tokens": 30,
+        "gen_tps": 30.3,
+        "ttft_s": 0.28,
+        "total_s": 6.1
+      },
+      "ps": {
+        "processor": "CPU (spilled)",
+        "context": 24576
+      },
+      "vram": [
+        5102,
+        819
+      ],
+      "probes": [
+        {
+          "depth": 0.5,
+          "passed": true,
+          "answer": "FALCON-7391",
+          "prompt_tokens": 21278,
+          "fill": 0.866,
+          "prompt_tps": 1253.0,
+          "total_s": 17.6
+        }
+      ],
+      "passed": 1,
+      "precision": 1.0
+    },
+    {
+      "ctx": 32768,
+      "ok": true,
+      "speed": {
+        "gen_tokens": 30,
+        "gen_tps": 24.9,
+        "ttft_s": 0.3,
+        "total_s": 6.2
+      },
+      "ps": {
+        "processor": "CPU (spilled)",
+        "context": 32768
+      },
+      "vram": [
+        5001,
+        920
+      ],
+      "probes": [
+        {
+          "depth": 0.5,
+          "passed": true,
+          "answer": "FALCON-7391",
+          "prompt_tokens": 28415,
+          "fill": 0.867,
+          "prompt_tps": 1044.8,
+          "total_s": 28.1
+        }
+      ],
+      "passed": 1,
+      "precision": 1.0
+    }
+  ],
+  "recommended_ctx": 16384,
+  "tokens_per_char": 0.16666666666666666
+}
