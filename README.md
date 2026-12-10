@@ -130,9 +130,10 @@ throughout, all five depths answered exactly):
 48K is the largest size that still leaves real headroom, so it is the default;
 reproduce it with `python -m evals.ctx_bench --model qwen3.5:4b --ctx 32k 42k 48k`.
 
-Startup is also measured: importing an agent, and therefore launching the UI,
-takes **~0.37 s** because `ollama` is imported on the first turn instead of at
-load time (it used to cost ~3.4 s, almost all of it the ollama/pydantic import).
+Startup is also measured: importing an agent takes **~0.3 s** because `ollama` is
+imported on the first turn instead of at load time (it used to cost ~3.4 s, almost
+all of it the ollama/pydantic import). The orb UI is ready in **~0.6 s** because
+the voice engine is probed in-process rather than by spawning a second Python.
 
 Only one model fits in VRAM at a time — run JARVIS *or* FRIDAY, not both.
 > If the laptop freezes while FRIDAY is running, lower context with `/ctx 16384`
