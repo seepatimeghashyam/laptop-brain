@@ -1,7 +1,7 @@
 """
 FRIDAY Orb UI - a local web face for the FRIDAY agent (the mind of this laptop).
 
-Run:  python friday_ui.py
+Run:  python friday/friday_ui.py   (from the repo root)
 Then open  http://127.0.0.1:8765  (it opens automatically).
 
 What it is:
@@ -26,8 +26,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-import FRIDAY as F
 import tts_speak
+
+import FRIDAY as F
 
 try:
     import stt  # optional local speech-to-text (faster-whisper)

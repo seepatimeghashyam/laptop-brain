@@ -5,12 +5,13 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+FRIDAY_DIR = ROOT / "friday"
 PAGES = ("friday_ui.html", "simple_chat.html")
 
 
 @pytest.mark.parametrize("name", PAGES)
 def test_message_column_stacks_bubble_and_trace(name):
-    html = (ROOT / name).read_text(encoding="utf-8")
+    html = (FRIDAY_DIR / name).read_text(encoding="utf-8")
 
     assert ".msg{display:flex; flex-direction:column" in html
     assert ".msg.user{align-items:flex-end}" in html
@@ -19,7 +20,7 @@ def test_message_column_stacks_bubble_and_trace(name):
 
 @pytest.mark.parametrize("name", PAGES)
 def test_trace_shows_tool_names_not_raw_results(name):
-    html = (ROOT / name).read_text(encoding="utf-8")
+    html = (FRIDAY_DIR / name).read_text(encoding="utf-8")
 
     assert "function traceSummary(" in html
     assert "tr.textContent = 'used ' + traceSummary(d.trace);" in html
@@ -28,7 +29,7 @@ def test_trace_shows_tool_names_not_raw_results(name):
 
 @pytest.mark.parametrize("name", PAGES)
 def test_pages_can_attach_and_show_images(name):
-    html = (ROOT / name).read_text(encoding="utf-8")
+    html = (FRIDAY_DIR / name).read_text(encoding="utf-8")
 
     assert 'id="attach"' in html and 'id="screenBtn"' in html
     assert 'id="filePick"' in html and 'accept="image/*"' in html
@@ -41,7 +42,7 @@ def test_pages_can_attach_and_show_images(name):
 
 
 def test_orb_animation_is_capped_to_spare_the_igpu():
-    html = (ROOT / "friday_ui.html").read_text(encoding="utf-8")
+    html = (FRIDAY_DIR / "friday_ui.html").read_text(encoding="utf-8")
 
     assert "Math.min(devicePixelRatio || 1, 1.25)" in html
     assert "const FRAME_MS = 33" in html and "const IDLE_FRAME_MS = 50" in html

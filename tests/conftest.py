@@ -5,8 +5,10 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+for _sub in ("friday", "jarvis"):
+    _p = ROOT / _sub
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 # Keep the UI import light: no Sapi5/COM init during tests.
 os.environ.setdefault("FRIDAY_NO_TTS", "1")

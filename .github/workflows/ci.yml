@@ -25,7 +25,9 @@ jobs:
       - name: Lint
         run: python -m ruff check .
       - name: Compile
-        run: python -m py_compile JARVIS.py FRIDAY.py friday_ui.py tts_speak.py stt.py docs.py evals/*.py
+        run: |
+          python -m py_compile jarvis/JARVIS.py friday/FRIDAY.py friday/friday_ui.py friday/tts_speak.py friday/stt.py friday/docs.py
+          python -m compileall -q friday/evals
       - name: Test
         run: python -m pytest -q tests
         env:

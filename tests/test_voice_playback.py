@@ -9,11 +9,12 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+FRIDAY_DIR = ROOT / "friday"
 PAGES = ("friday_ui.html", "simple_chat.html")
 
 
 def _html(name):
-    return (ROOT / name).read_text(encoding="utf-8")
+    return (FRIDAY_DIR / name).read_text(encoding="utf-8")
 
 
 def _splitter_source(html):

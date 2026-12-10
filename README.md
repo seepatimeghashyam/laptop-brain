@@ -12,14 +12,21 @@ Two local, single-file AI agents that run on a modest laptop GPU through
 Both are plain Python (one file each) and share the same tool-calling core, so
 you can read the whole thing in an afternoon and hack it.
 
+The workspace is called **AETHER**: `jarvis/` and `friday/` keep each agent's
+code and runtime files separate, while `tests/` and CI cover both.
+
 **v2** adds local image and screen reading, private image attachments, a
 lighter orb, and a documented fix for laptops whose discrete GPU Ollama
 ignores.
 
 ```
-python JARVIS.py      # coding, in the terminal
-python friday_ui.py   # FRIDAY's orb + voice in your browser
+python jarvis/JARVIS.py       # coding, in the terminal
+python friday/friday_ui.py    # FRIDAY's orb + voice in your browser
 ```
+
+The workspace is split by app: `jarvis/` holds the coding agent (its memory and
+log live there), `friday/` holds the companion, UI, voice stack, docs index,
+evals and models, and the tests/CI at the root cover both.
 
 ---
 
@@ -85,10 +92,10 @@ faster Yahoo path.
 
 For the natural offline voice and local mic transcription:
 
-- put a Piper voice in `models/tts/` (for example `vits-piper-en_US-amy-medium`)
+- put a Piper voice in `friday/models/tts/` (for example `vits-piper-en_US-amy-medium`)
   plus `lexicon-en-us.txt` from the sherpa-onnx `tts-models` release;
   `sherpa-onnx` 2.x needs the lexicon because it no longer bundles espeak.
-- put a faster-whisper model in `models/stt/` (for example `base.en`); the UI
+- put a faster-whisper model in `friday/models/stt/` (for example `base.en`); the UI
   finds it automatically.
 
 The orb uses the neural voice when present and falls back to the OS voice.
@@ -128,7 +135,7 @@ throughout, all five depths answered exactly):
 | 49,152 | 48.4 tok/s | 837 MB |
 
 48K is the largest size that still leaves real headroom, so it is the default;
-reproduce it with `python -m evals.ctx_bench --model qwen3.5:4b --ctx 32k 42k 48k`.
+reproduce it with `python friday/evals/ctx_bench.py --model qwen3.5:4b --ctx 32k 42k 48k`.
 
 Startup is also measured: importing an agent takes **~0.3 s** because `ollama` is
 imported on the first turn instead of at load time (it used to cost ~3.4 s, almost
@@ -144,7 +151,11 @@ Only one model fits in VRAM at a time — run JARVIS *or* FRIDAY, not both.
 > dropping the Intel iGPU. Set `OLLAMA_VULKAN=0`, restart Ollama, and check
 > again. On this laptop that moved `qwen3.5:4b` from ~4 tok/s on CPU to
 > **46–51 tok/s on the RTX 4050** at 32K context, using 4.6 GB VRAM; a vision
-> prompt's image decode dropped from 22.9 s to 0.18 s.
+> prompt's image decode dropped from 22.9 s to 0.18 s. Also clear leftover
+> tuning variables such as `LLAMA_ARG_FIT_TARGET` (a value like `384` caps the
+> runner at 384 MiB and forces CPU): `[Environment]::SetEnvironmentVariable(
+> 'LLAMA_ARG_FIT_TARGET', $null, 'User')`, then restart Ollama. A healthy load
+> shows `100% GPU` in `ollama ps` and ~4 GB in `nvidia-smi`.
 
 > **Thinking mode:** `qwen3.5:4b` reasons by default and will burn a small
 > `num_predict` budget before answering. FRIDAY passes `think=False` by
@@ -155,7 +166,7 @@ Only one model fits in VRAM at a time — run JARVIS *or* FRIDAY, not both.
 ## JARVIS — the coding agent
 
 ```bash
-python JARVIS.py
+python jarvis/JARVIS.py
 ```
 
 Point it at a project (it uses the current directory), then talk:
@@ -200,14 +211,14 @@ edited and refuses any file that already had uncommitted changes.
 ## FRIDAY — the companion
 
 ```bash
-python friday_ui.py
+python friday/friday_ui.py
 # opens http://127.0.0.1:8765
 ```
 
 Or the terminal version:
 
 ```bash
-python FRIDAY.py
+python friday/FRIDAY.py
 ```
 
 **The orb** breathes when idle, swells with your microphone level, turns amber
@@ -402,7 +413,8 @@ Or set `ASSISTANT_USER` / `ASSISTANT_USER_NOTE` environment variables.
 
 Runtime files created on first run: `memory.md` (readable memory mirror),
 `jarvis_log.txt` (activity log), `.jarvis/` (lessons, `memory.json`, `chats/`,
-`study/`), `.jarvis_backups/` (edit snapshots). None of these are committed.
+`study/`), `.jarvis_backups/` (edit snapshots). They live in `friday/` for the
+companion and in `jarvis/` for the coding agent. None of these are committed.
 
 ---
 
@@ -424,16 +436,17 @@ Runtime files created on first run: `memory.md` (readable memory mirror),
 ## Files
 
 ```
-JARVIS.py            coding agent (terminal)
-FRIDAY.py            companion agent (terminal)
-friday_ui.py         stdlib web server for the orb UI
-friday_ui.html       the orb + voice interface
-simple_chat.html     chat-only interface with a conversation rail
-tts_speak.py         TTS helper (OS voice, or a neural model)
-stt.py               local speech-to-text (faster-whisper)
-docs.py              FTS5 document index
-persona.md           FRIDAY's editable character
-start_friday_ui.bat  Windows one-click launcher
+jarvis/JARVIS.py            coding agent (terminal)
+friday/FRIDAY.py            companion agent (terminal)
+friday/friday_ui.py         stdlib web server for the orb UI
+friday/friday_ui.html       the orb + voice interface
+friday/simple_chat.html     chat-only interface with a conversation rail
+friday/tts_speak.py         TTS helper (OS voice, or a neural model)
+friday/stt.py               local speech-to-text (faster-whisper)
+friday/docs.py              FTS5 document index
+friday/persona.md           FRIDAY's editable character
+friday/start_friday_ui.bat  Windows one-click launcher
+tests/                      shared test suite
 requirements.txt
 ```
 

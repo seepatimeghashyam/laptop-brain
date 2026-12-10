@@ -26,7 +26,7 @@ if errorlevel 1 (
 
 %PY% -c "import ollama" >nul 2>nul
 if errorlevel 1 (
-  echo Missing the ollama Python package. Run: pip install -r requirements.txt
+  echo Missing the ollama Python package. From the repo root run: pip install -r requirements.txt
   pause
   exit /b 1
 )

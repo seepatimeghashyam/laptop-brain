@@ -11,7 +11,7 @@ No model answer is scored by wording; the needle is a fixed code, so pass/fail
 is exact. Results are printed and written to JSON for a later decision.
 
 Usage:
-    python -m evals.ctx_bench --model qwen3.5:4b --ctx 32k 42k 48k
+    python friday/evals/ctx_bench.py --model qwen3.5:4b --ctx 32k 42k 48k
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ import json
 import re
 import subprocess
 import time
+from pathlib import Path
 
 NEEDLE = "The vault access code is FALCON-7391."
 NEEDLE_CODE = "FALCON-7391"
@@ -264,7 +265,7 @@ def main(argv=None):
     ap.add_argument("--model", default="qwen3.5:4b")
     ap.add_argument("--ctx", nargs="+", default=["32k", "42k", "48k"])
     ap.add_argument("--depths", nargs="+", type=float, default=list(DEPTHS))
-    ap.add_argument("--out", default="evals/ctx_bench_results.json")
+    ap.add_argument("--out", default=str(Path(__file__).resolve().parent / "ctx_bench_results.json"))
     ap.add_argument("--no-calibrate", action="store_true",
                     help="skip the tokenizer fit and use the fallback estimate")
     args = ap.parse_args(argv)

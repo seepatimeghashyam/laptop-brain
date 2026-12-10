@@ -2,7 +2,7 @@ ollama>=0.4.7
 psutil>=5.9
 # optional: spoken replies (/speak on)
 pyttsx3>=2.90
-# optional: natural neural voice (put a Piper voice in models/tts)
+# optional: natural neural voice (put a Piper voice in friday/models/tts)
 sherpa-onnx>=1.10
 # optional: local speech-to-text for the mic
 faster-whisper>=1.0,<1.3

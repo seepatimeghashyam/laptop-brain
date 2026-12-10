@@ -1,5 +1,6 @@
 """Both agents must start fast: the 3 s ollama import waits for the first turn."""
 
+import os
 import subprocess
 import sys
 import types
@@ -15,8 +16,13 @@ def test_the_agents_import_without_ollama(tmp_path):
         "import FRIDAY, JARVIS\n"
         f"open(r'{marker}', 'w').write(str('ollama' in sys.modules))\n"
     )
+    env = os.environ.copy()
+    parts = [str(ROOT / "friday"), str(ROOT / "jarvis")]
+    if env.get("PYTHONPATH"):
+        parts.append(env["PYTHONPATH"])
+    env["PYTHONPATH"] = os.pathsep.join(parts)
 
-    subprocess.run([sys.executable, "-c", code], cwd=ROOT, check=True,
+    subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True,
                    capture_output=True, text=True, timeout=180)
 
     assert marker.read_text() == "False"

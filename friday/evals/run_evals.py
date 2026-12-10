@@ -5,10 +5,10 @@ through the same system prompt, tool schema, and tool-call parsing FRIDAY uses
 at runtime, then scores the model's first decision against a case. Tests pass a
 FakeClient; a real run passes ollama.Client.
 
-Run for real (loads the model, so do it on AC):
+Run for real (loads the model, so do it on AC), from the `friday/` directory:
     python -m evals.run_evals --model qwen3.5:4b
 
-Cases live in evals/cases.jsonl, one JSON object per line.
+Cases live in `evals/cases.jsonl`, one JSON object per line.
 """
 
 from __future__ import annotations
