@@ -38,15 +38,28 @@ def test_probe_prints_one_json_line(monkeypatch, capsys):
     assert json.loads(out)["engine"] == "sapi"
 
 
-def test_server_probe_reads_the_last_json_line(monkeypatch):
-    class _Done:
-        stdout = b'starting\n{"engine": "neural", "label": "Neural voice (v.onnx)"}\n'
+def test_server_probe_is_in_process(monkeypatch):
+    """Probing must not spawn a second Python: sherpa is imported here anyway."""
+    monkeypatch.setattr(ui.tts_speak, "pick_engine", lambda *a: "neural")
+    monkeypatch.setattr(ui.tts_speak, "_engine_label", lambda _e: "Neural voice (v.onnx)")
 
-    monkeypatch.setattr(ui.subprocess, "run", lambda *a, **k: _Done())
+    def no_spawn(*_a, **_k):
+        raise AssertionError("_probe must not spawn a subprocess")
+
+    monkeypatch.setattr(ui.subprocess, "run", no_spawn)
 
     engine, label = ui.TTS.__new__(ui.TTS)._probe()
 
     assert engine == "neural" and "v.onnx" in label
+
+
+def test_server_probe_falls_back_when_the_backend_raises(monkeypatch):
+    def boom(*_a):
+        raise RuntimeError("sherpa broke")
+
+    monkeypatch.setattr(ui.tts_speak, "pick_engine", boom)
+
+    assert ui.TTS.__new__(ui.TTS)._probe() == ("none", "none")
 
 
 def test_neural_speak_keeps_one_warm_engine(monkeypatch):

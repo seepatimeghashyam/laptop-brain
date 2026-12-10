@@ -154,15 +154,12 @@ class TTS:
             print("[tts] no engine - replies will be text only")
 
     def _probe(self):
-        """Ask the helper process which engine it can actually use right now."""
+        """Decide the engine in-process: sherpa/pyttsx3 get imported here anyway."""
         try:
-            p = subprocess.run([sys.executable, str(HERE / "tts_speak.py"), "--probe"],
-                               capture_output=True, check=False, timeout=30)
-            for line in reversed((p.stdout or b"").decode("utf-8", "replace").splitlines()):
-                line = line.strip()
-                if line.startswith("{"):
-                    data = json.loads(line)
-                    return data.get("engine", "none"), data.get("label", "none")
+            requested = os.environ.get("FRIDAY_TTS_ENGINE", "")
+            engine = tts_speak.pick_engine(
+                requested, tts_speak._sherpa_ok(), tts_speak._model_ready(), tts_speak._sapi_ok())
+            return engine, tts_speak._engine_label(engine)
         except Exception as e:
             print(f"[tts] probe failed ({e})")
         return "none", "none"
