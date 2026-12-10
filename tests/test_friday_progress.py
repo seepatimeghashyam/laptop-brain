@@ -1,8 +1,7 @@
 """Repeated and promise-only replies are detected and retried instead of shown twice."""
 
-import pytest
-
 import friday_ui as ui
+import pytest
 
 
 @pytest.fixture

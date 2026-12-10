@@ -7,9 +7,8 @@ import threading
 import wave
 from types import SimpleNamespace
 
-import pytest
-
 import friday_ui as ui
+import pytest
 import tts_speak
 
 

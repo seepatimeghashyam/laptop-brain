@@ -4,9 +4,8 @@ import base64
 import sys
 from types import SimpleNamespace
 
-import pytest
-
 import friday_ui as ui
+import pytest
 import stt
 
 
