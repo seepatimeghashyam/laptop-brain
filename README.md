@@ -156,6 +156,14 @@ Only one model fits in VRAM at a time — run JARVIS *or* FRIDAY, not both.
 > runner at 384 MiB and forces CPU): `[Environment]::SetEnvironmentVariable(
 > 'LLAMA_ARG_FIT_TARGET', $null, 'User')`, then restart Ollama. A healthy load
 > shows `100% GPU` in `ollama ps` and ~4 GB in `nvidia-smi`.
+>
+> **48K needs one more setting.** Ollama 0.40's auto-fit keeps ~1693 MiB of VRAM
+> free by default, which at 49152 tokens offloads 5 of 33 layers to CPU
+> (`22%/78% CPU/GPU`, ~30 tok/s). Fit all 33 layers with
+> `[Environment]::SetEnvironmentVariable('LLAMA_ARG_FIT_TARGET','1300','User')`
+> and restart Ollama: measured **100% GPU, 50.2 tok/s at 48K, ~1 GB still free**.
+> Keep the value between 1200 and 1397; lower risks an out-of-memory fallback
+> to CPU.
 
 > **Thinking mode:** `qwen3.5:4b` reasons by default and will burn a small
 > `num_predict` budget before answering. FRIDAY passes `think=False` by
