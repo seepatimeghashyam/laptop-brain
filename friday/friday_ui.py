@@ -51,9 +51,26 @@ ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 ALLOWED_ORIGINS = {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}
 
 
+ChatId = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{4,12}$")
+
+
+def chat_id_ok(cid):
+    """Only ids this app creates, so an id can never become a path."""
+    return bool(ChatId.match(str(cid or "")))
+
+
+def same_token(got, want):
+    """Constant-time compare that tolerates non-ASCII header junk instead of raising."""
+    try:
+        return hmac.compare_digest(str(got).encode("utf-8", "replace"),
+                                   str(want).encode("utf-8", "replace"))
+    except (TypeError, ValueError):
+        return False
+
+
 def upload_token_ok(query):
     """Uploaded images load via <img>, which cannot send headers, so the token is a query arg."""
-    return hmac.compare_digest(parse_qs(query).get("t", [""])[0], TOKEN)
+    return same_token(parse_qs(query).get("t", [""])[0], TOKEN)
 
 
 def stt_result(data):
@@ -90,14 +107,15 @@ def request_ok(method, path, headers):
             return False, "bad Origin"
     if urlparse(path).path.startswith("/api/"):
         token = headers.get("X-FRIDAY-Token") or ""
-        if not hmac.compare_digest(token, TOKEN):
+        if not same_token(token, TOKEN):
             return False, "missing or bad token"
     return True, ""
 
 _lock = threading.Lock()
 F.state["ui"] = True
 STATE = {"chat_id": None, "messages": [], "summary": "",
-         "last_seen": time.time(), "model_loaded": False, "unload_at": None}
+         "last_seen": time.time(), "model_loaded": False, "unload_at": None,
+         "turn": 0, "cancel_turn": None}
 # Keep the model resident while the page is in use, then release the GPU.
 ACTIVE_KEEP_ALIVE = os.environ.get("FRIDAY_KEEP_ALIVE", "10m")
 IDLE_UNLOAD = float(os.environ.get("FRIDAY_IDLE_UNLOAD", "300"))
@@ -301,7 +319,8 @@ def trace_line(result, limit=200):
     return " ".join(text.split())[:limit]
 
 
-def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label=""):
+def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label="",
+             is_cancelled=None):
     """One full agent turn, reusing FRIDAY's tools + prompt. Returns (reply, trace).
 
     on_delta, when given, receives text as the model produces it (used by the
@@ -312,17 +331,19 @@ def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label="
     # Work on a copy so a failed turn never leaves a half-written conversation behind.
     # Compact first: the browser UI otherwise grows until the context overflows (F-2).
     F.state["tainted"] = False
+    tools_on = bool(F.state.get("tools", True))
     image = (image or "").strip()
-    if not image:
+    if not image and tools_on:
         image, image_label, err = F.auto_image_for(
             user_text, lambda: on_status and on_status("looking at your screen..."))
         if err:
             if on_status:
                 on_status(err)
             image = ""
-    if on_status and F.AUTO_WEB and F.needs_web(user_text):
+    if tools_on and on_status and F.AUTO_WEB and F.needs_web(user_text):
         on_status("searching the web...")
-    F.auto_web_context(user_text)
+    if tools_on:
+        F.auto_web_context(user_text)
     msgs, summary = F.compact_with(list(STATE["messages"]), STATE.get("summary", ""))
     prior_answer = F.last_assistant_text(msgs)
     entry = {"role": "user", "content": user_text}
@@ -353,16 +374,27 @@ def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label="
         printer = F.LivePrinter(emit=push) if on_delta else None
         sys_text = F.system_prompt()
         ctx = F.context_message(msgs, F.state.get("study"), summary)
+        if not tools_on:
+            ctx = {"role": "system", "content": ctx["content"] +
+                   "\n\n[TOOLS OFF] Laptop tools are switched off for this chat. Answer from "
+                   "the conversation and your own knowledge. If the request needs a file, the "
+                   "screen, the web, or a command, say which tool you would need and that it is "
+                   "off - never pretend you ran it."}
         if nudges:
             ctx = {"role": "system", "content": ctx["content"] + "\n\n" + "\n".join(nudges)}
-        msgs = F.fit_for_call(msgs, sys_text, ctx["content"])
+        call_msgs = F.fit_for_call(msgs, sys_text, ctx["content"])
         for chunk in F.chat_stream(
             model=F.state["model"],
             messages=([{"role": "system", "content": sys_text}]
-                      + msgs + [ctx]),
-            tools=F.TOOLS, keep_alive=ACTIVE_KEEP_ALIVE,
-            options={"num_ctx": F.state["ctx"], "temperature": F.TEMPERATURE},
+                      + call_msgs + [ctx]),
+            tools=F.TOOLS if tools_on else None,
+            keep_alive=ACTIVE_KEEP_ALIVE,
+            options={"num_ctx": F.state["ctx"], "temperature": F.TEMPERATURE,
+                     "num_predict": F.MAX_REPLY_TOKENS},
         ):
+            if is_cancelled and is_cancelled():
+                # The person pressed Stop: keep no part of this turn.
+                return "", trace
             m = chunk.message
             STATE["model_loaded"] = True
             if m.content:
@@ -383,8 +415,10 @@ def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label="
         calls = [(tc.function.name, F.norm_args(tc.function.arguments)) for tc in native]
         if not calls:
             calls, text = F.extract_tool_calls(text)
+        if not tools_on:
+            calls = []          # never run a tool the person switched off
         if not calls:
-            if (F.asked_for_contents(user_text) and not read_happened
+            if (tools_on and F.asked_for_contents(user_text) and not read_happened
                     and nudged_read < 1):
                 nudged_read += 1
                 nudges.append("[PROGRESS] You answered without reading anything. "
@@ -393,15 +427,14 @@ def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label="
                               "returns. If a file truly cannot be read, say so instead of "
                               "guessing what it holds.")
                 continue
-            if F.is_plan_only(text) and nudged_plan < 1:
+            if tools_on and F.is_plan_only(text) and nudged_plan < 1:
                 nudged_plan += 1
                 nudges.append("[PROGRESS] You described an action but did not call a tool. "
                               "Do it now, or answer with what you already have. Do not repeat the plan.")
                 continue
             if F.similar_reply(text, prior_answer) and nudged_repeat < 1:
                 nudged_repeat += 1
-                nudges.append("[PROGRESS] That repeats your previous reply. The user asked something "
-                              "new: answer it in fresh words and do not reuse that paragraph.")
+                nudges.append(F.REPEAT_NUDGE)
                 continue
         entry = {"role": "assistant", "content": "" if calls else text}
         if calls:
@@ -423,6 +456,8 @@ def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label="
             first = next((ln for ln in str(result).splitlines() if ln.strip()), "")
             trace.append({"tool": name, "result": trace_line(first)})
             msgs.append({"role": "tool", "tool_name": name, "content": str(result)})
+    if is_cancelled and is_cancelled():
+        return "", trace
     STATE["messages"] = msgs
     STATE["summary"] = summary
     F.state["summary"] = summary
@@ -469,7 +504,10 @@ def persist_chat():
     cid = STATE.get("chat_id")
     if not cid:
         return None
-    chat = F.load_chat(cid) or {"id": cid, "title": "New chat", "created": time.time()}
+    chat = F.load_chat(cid)
+    if chat is None:
+        # The conversation was deleted while this turn ran: do not recreate it.
+        return None
     chat["messages"] = STATE["messages"]
     chat["summary"] = STATE["summary"]
     if chat.get("title") in (None, "", "New chat"):
@@ -529,6 +567,7 @@ def state_payload():
         "voices": TTS_ENGINE.voices(), "current_voice": TTS_ENGINE.voice,
         "stt": stt.info() if stt else {"available": False},
         "model_loaded": bool(STATE.get("model_loaded")),
+        "tools": bool(F.state.get("tools", True)),
         "chat": {"id": chat["id"], "title": chat.get("title") or "New chat"},
         "study": F.state.get("study"),
         "usage": context_usage(),
@@ -599,6 +638,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, f"Missing chat.html: {e}", "text/plain; charset=utf-8")
         elif route == "/api/state":
             self._send(200, state_payload())
+        elif route == "/api/models":
+            self._send(200, json.dumps({
+                "models": F.list_models(), "current": F.state["model"]}))
         elif route == "/api/chats":
             self._send(200, json.dumps({
                 "chats": F.list_saved_chats(),
@@ -681,8 +723,12 @@ class Handler(BaseHTTPRequestHandler):
                                     "body": F.body_status()})
                         return
                     with _lock:
-                        reply, trace = run_turn(text, on_delta=sink, on_status=sink.status,
-                                                image=image, image_label=image_label)
+                        STATE["turn"] = STATE.get("turn", 0) + 1
+                        this_turn = STATE["turn"]
+                        reply, trace = run_turn(
+                            text, on_delta=sink, on_status=sink.status,
+                            image=image, image_label=image_label,
+                            is_cancelled=lambda: STATE.get("cancel_turn") == this_turn)
                         chat = current_chat()
                     self.event({
                         "type": "done", "reply": reply, "trace": trace, "body": F.body_status(),
@@ -759,6 +805,25 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": bool(name), "name": name, "label": label,
                 "url": f"/uploads/{name}?t={TOKEN}" if name else "",
                 "error": err}))
+        elif route == "/api/model":
+            name = (data.get("model") or "").strip()
+            installed = {m["name"] for m in F.list_models()}
+            if name not in installed:
+                self._send(400, "that model is not installed", "text/plain; charset=utf-8")
+                return
+            with _lock:
+                F.state["model"] = name
+            self._send(200, json.dumps({"ok": True, "model": name}))
+        elif route == "/api/stop":
+            # The turn is still inside _lock, so mark the running turn instead
+            # of waiting for it; run_turn drops its partial output.
+            STATE["cancel_turn"] = STATE.get("turn")
+            self._send(200, json.dumps({"ok": True}))
+        elif route == "/api/settings":
+            if "tools" in data:
+                F.state["tools"] = bool(data.get("tools"))
+            self._send(200, json.dumps({"ok": True,
+                                        "tools": bool(F.state.get("tools", True))}))
         elif route == "/api/reset":
             with _lock:
                 chat = reset()
@@ -770,18 +835,30 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps({"chat": chat}))
         elif route == "/api/chats/open":
             cid = (data.get("id") or "").strip()
+            if not chat_id_ok(cid):
+                self._send(400, "bad chat id", "text/plain; charset=utf-8")
+                return
             with _lock:
                 chat = open_chat(cid)
             self._send(200, json.dumps({"chat": chat}))
         elif route == "/api/chats/delete":
             cid = (data.get("id") or "").strip()
-            ok = F.delete_chat(cid)
-            if cid and cid == STATE.get("chat_id"):
-                with _lock:
+            if not chat_id_ok(cid):
+                self._send(400, "bad chat id", "text/plain; charset=utf-8")
+                return
+            # Serialize with a running turn, then move off the deleted chat so
+            # persist_chat() cannot recreate the file it just removed.
+            with _lock:
+                ok = F.delete_chat(cid)
+                if cid == STATE.get("chat_id"):
                     open_chat(None)
             self._send(200, json.dumps({"ok": ok}))
         elif route == "/api/chats/rename":
-            chat = F.rename_chat((data.get("id") or "").strip(), data.get("title") or "")
+            cid = (data.get("id") or "").strip()
+            if not chat_id_ok(cid):
+                self._send(400, "bad chat id", "text/plain; charset=utf-8")
+                return
+            chat = F.rename_chat(cid, data.get("title") or "")
             self._send(200, json.dumps({"chat": chat}))
         elif route == "/api/study/start":
             path = (data.get("path") or "").strip()

@@ -78,6 +78,47 @@ def test_last_assistant_text_skips_tool_rows():
     assert ui.F.last_assistant_text(msgs) == "latest"
 
 
+def test_similar_reply_catches_a_reworded_rerun():
+    """The real loop scored 0.79 word overlap, under the old 0.85 bar."""
+    a = ("Alright, Meghashyam. You want the raw stuff without the repetition? Here we go.\n\n"
+         "Damn it. Damn the endless code, damn the looming deadlines, damn this battery "
+         "draining while I try to keep you company. It's frustrating when everything feels "
+         "like a grind, and sometimes you just need to let out that frustration, scream into "
+         "the void, or curse at the universe for making things so complicated.\n\n"
+         "Now... are we done with this rant? Or do you want me to help you tackle something actual?")
+    b = ("Alright, Meghashyam. You want the grit without the repetition? Here's the raw stuff:\n\n"
+         "Damn it all. Damn the endless loops, damn the syllabus piling up, damn this battery "
+         "holding on while I keep you company. It\u2019s exhausting when everything feels like a "
+         "grind, and sometimes you just need to let that frustration out\u2014scream into the void, "
+         "curse at the universe for making things so complicated.\n\n"
+         "Now... are we done with this rant? Or do you want me to help you tackle something actual?")
+
+    assert ui.F.similar_reply(b, a)
+
+
+def test_similar_reply_allows_a_new_answer_on_the_same_topic():
+    a = ("The battery lasts about six hours under light load. Charging from empty takes "
+         "roughly ninety minutes with the supplied adapter. Heavy gaming cuts both numbers "
+         "down sharply.")
+    b = ("To make it last longer, drop the screen brightness and close background apps. "
+         "Keep it plugged in while gaming, because the adapter supplies more than the "
+         "battery alone can deliver.")
+
+    assert not ui.F.similar_reply(b, a)
+
+
+def test_a_stopped_turn_is_dropped_and_never_saved(server, monkeypatch):
+    server.open_chat(None)
+    stream = _scripted("A long answer that should never be kept.")
+    monkeypatch.setattr(server.F, "chat_stream", stream)
+
+    reply, trace = server.run_turn("hello", is_cancelled=lambda: True)
+
+    assert reply == "" and trace == []
+    assert server.STATE["messages"] == []
+    assert server.current_chat()["messages"] == []
+
+
 def test_run_turn_retries_a_repeated_reply(server, monkeypatch):
     server.open_chat(None)
     server.STATE["messages"] = [
@@ -96,6 +137,21 @@ def test_run_turn_retries_a_repeated_reply(server, monkeypatch):
                if m["role"] == "assistant" and m.get("content")]
     assert answers[-1]["content"] == "Four. Anything else?"
     assert not any(m["content"] == "It is four." for m in answers[1:])
+
+
+def test_tools_off_means_no_tool_calls_and_no_pretending(server, monkeypatch):
+    server.open_chat(None)
+    monkeypatch.setitem(server.F.state, "tools", False)
+    stream = _scripted("The files are in the project folder.")
+    monkeypatch.setattr(server.F, "chat_stream", stream)
+    called = []
+    monkeypatch.setattr(server.F, "call_tool", lambda n, a: called.append(n) or "x")
+
+    server.run_turn("read the notes and summarise them")
+
+    assert stream.calls[0]["tools"] is None
+    assert "[TOOLS OFF]" in stream.calls[0]["messages"][-1]["content"]
+    assert called == []
 
 
 def test_run_turn_retries_a_plan_without_a_tool(server, monkeypatch):

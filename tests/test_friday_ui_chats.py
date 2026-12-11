@@ -170,3 +170,53 @@ def test_switching_chats_keeps_each_history_separate(server):
 
     server.open_chat(b["id"])
     assert server.STATE["messages"][-1]["content"] == "chat B"
+
+
+def test_a_chat_id_can_never_be_a_path(server):
+    assert server.chat_id_ok(server.F.new_chat()["id"])
+    for bad in ("", "..", "../../notes", "a/b", "a\\b", "x.json", None):
+        assert not server.chat_id_ok(bad)
+
+
+def test_a_non_ascii_token_is_refused_not_crashed(server):
+    assert server.same_token("tökén", server.TOKEN) is False
+    assert server.same_token(server.TOKEN, server.TOKEN) is True
+
+
+def test_run_turn_keeps_the_full_history_on_disk(server, monkeypatch):
+    """The model may see a trimmed window; the saved chat must keep everything."""
+    big = "read file body " * 400
+    kept = [{"role": "user", "content": "read it"},
+            {"role": "tool", "tool_name": "read_file", "content": big}]
+    monkeypatch.setattr(server.F, "chat_stream", _stream)
+    monkeypatch.setitem(server.F.state, "ctx", 2000)
+    server.open_chat(None)
+    server.STATE["messages"] = [dict(m) for m in kept]
+
+    server.run_turn("hi")
+
+    saved = server.F.load_chat(server.STATE["chat_id"])
+    assert saved["messages"][1]["content"] == big
+
+
+def test_persist_does_not_resurrect_a_deleted_chat(server):
+    chat = server.open_chat(None)
+    server.STATE["messages"] = [{"role": "user", "content": "still here"}]
+
+    assert server.F.delete_chat(chat["id"]) is True
+    server.persist_chat()
+
+    assert server.F.load_chat(chat["id"]) is None
+    assert server.F.list_saved_chats() == []
+
+
+def test_deleting_a_chat_keeps_a_backup(server):
+    chat = server.F.new_chat()
+    chat["messages"] = [{"role": "user", "content": "precious"}]
+    server.F.save_chat(chat)
+
+    server.F.delete_chat(chat["id"])
+
+    backups = list((server.F.BACKUP_DIR / "chats").glob("*.json"))
+    assert len(backups) == 1
+    assert "precious" in backups[0].read_text(encoding="utf-8")

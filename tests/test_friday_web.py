@@ -204,6 +204,19 @@ def test_web_search_stops_when_its_time_budget_is_gone(monkeypatch):
     assert calls == []
 
 
+def test_empty_search_is_reported_as_a_failure_not_as_absence(monkeypatch):
+    import FRIDAY as F
+
+    monkeypatch.setattr(F, "_search_yahoo", lambda q: [])
+    monkeypatch.setattr(F, "_search_bing", lambda q: [])
+    monkeypatch.setattr(F, "_search_ddg", lambda q: [])
+
+    out = F.web_search("did the ceremony happen")
+
+    assert "nothing relevant" in out
+    assert "not proof" in out and "failed search" in out
+
+
 def test_web_search_retries_with_a_simpler_query(monkeypatch):
     import FRIDAY as F
 

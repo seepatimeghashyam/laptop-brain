@@ -93,6 +93,84 @@ def test_the_page_can_export_the_chat():
     assert "a.download = name + '.md';" in html
 
 
+def test_the_rail_can_be_collapsed_and_restored():
+    html = _html()
+
+    assert 'id="btnRail"' in html and 'id="btnRailClose"' in html
+    assert "html.rail-collapsed #rail{transform:translateX(-100%)}" in html
+    assert "localStorage.setItem('friday.rail'" in html
+    assert "localStorage.getItem('friday.rail')" in html
+    # The state is restored before paint, so the rail never flashes.
+    assert html.index("localStorage.getItem('friday.rail')") < html.index("<body")
+
+
+def test_the_theme_is_true_black():
+    html = _html()
+
+    assert "--bg:#050608" in html
+    assert "--rail:#000000" in html
+
+
+def test_a_reply_can_be_stopped():
+    html = _html()
+
+    assert 'id="stop"' in html and "$('stop').onclick = abortTurn;" in html
+    assert "chatAbort.abort()" in html
+    assert "signal," in html            # the fetch stream is actually aborted
+    # Stop also tells the server, so the dropped turn is not saved.
+    assert "fetch('/api/stop'" in html
+
+
+def test_a_picture_waits_for_its_upload():
+    html = _html()
+
+    assert "let uploadTask = null;" in html
+    assert "if (uploadTask) { try { await uploadTask; } catch (e) {} }" in html
+    assert "queueUpload(f)" in html and "uploadImage(f)" not in html
+
+
+def test_failed_posts_are_surfaced():
+    html = _html()
+
+    assert "async function post(path, body)" in html
+    assert "if (!r.ok) throw new Error((await r.text())" in html
+
+
+def test_the_rail_groups_chats_by_date():
+    html = _html()
+
+    assert "function chatGroup(ts)" in html
+    assert "'Previous 7 days'" in html
+    assert ".groupLabel{" in html
+    assert "label.className = 'groupLabel';" in html
+
+
+def test_the_composer_offers_a_model_picker_and_grows_with_long_input():
+    html = _html()
+
+    assert 'id="modelBtn"' in html and 'id="modelMenu"' in html
+    assert "function paintModelMenu(" in html
+    assert "document.addEventListener('click'" in html   # the menu closes on an outside click
+    assert "function growInp()" in html
+    assert "$('inp').addEventListener('input', growInp);" in html
+
+
+def test_settings_can_turn_the_laptop_tools_off():
+    html = _html()
+
+    assert 'id="toolsToggle"' in html and 'id="settingsOverlay"' in html
+    assert "post('/api/settings', {tools: on})" in html
+    assert "chat only" in html
+
+
+def test_an_untouched_chat_shows_a_welcome_not_a_fake_reply():
+    html = _html()
+
+    assert "function welcomeNode()" in html
+    assert '"What\'s on your mind?"' in html
+    assert "I'm awake" not in html
+
+
 def test_a_blocked_command_reaches_the_person_not_just_the_hover():
     html = _html()
 
