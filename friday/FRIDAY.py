@@ -64,7 +64,8 @@ TEMPERATURE = 0.3
 MAX_TOOL_ROUNDS = 10
 MAX_TURNS_KEPT = 16
 MAX_FILE_BYTES = 1_000_000
-MAX_TOOL_CHARS = 6000           # cap on tool output fed back to the model
+MAX_TOOL_CHARS = 24000          # cap on one tool result fed back to the model
+MAX_TURN_TOOL_CHARS = 48000     # cap on all tool output in one turn
 CMD_TIMEOUT = 120
 IS_WINDOWS = os.name == "nt"
 
@@ -291,8 +292,8 @@ def read_file(path):
         pages, err = _extract_pages(p)
         if err:
             return f"ERROR: {err}"
-        text = "\n\n".join(f"[p{page}]\n{t}" for page, t in pages)
-        return text[:15000] + (f"\n...[truncated, {len(text)} chars total]" if len(text) > 15000 else "")
+        pages = [(page, tidy_pdf_text(t)) for page, t in pages]
+        return condense_pages(pages, MAX_TOOL_CHARS - 500)
     if p.stat().st_size > MAX_FILE_BYTES:
         return f"File is {p.stat().st_size} bytes (limit {MAX_FILE_BYTES}). Use run_command to read parts."
     if is_binary_file(p):
@@ -1901,6 +1902,93 @@ def _study_slug(path):
     return base[:48]
 
 
+_PAGE_MARK_RX = re.compile(r"^\[p\d+\]$")
+
+
+def tidy_pdf_text(text, max_fragment_words=3):
+    """Rejoin the one-token-per-line output pypdf gives for slide decks.
+
+    These lecture PDFs are laid out as positioned text boxes, so pypdf emits
+    "A\\n0\\n0\\n1\\n" instead of a table row. Left alone, the model reads a mound
+    of single tokens and learns nothing. Long lines are already real prose and
+    are never merged.
+    """
+    out, run = [], []
+
+    def flush():
+        if run:
+            out.append(" ".join(run))
+            run.clear()
+
+    for raw in str(text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            flush()
+            out.append("")
+            continue
+        if _PAGE_MARK_RX.match(line):
+            flush()
+            out.append(line)
+            continue
+        words = line.split()
+        if len(words) <= max_fragment_words and not line.endswith((".", "!", "?", ":")):
+            run.append(line)
+            continue
+        flush()
+        out.append(line)
+    flush()
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip("\n")
+
+
+def condense_pages(pages, budget=6000, min_per_page=140):
+    """Fit a multi-page document into `budget` chars without losing whole pages.
+
+    A flat head slice showed the model page 1-3 of a 20-page PDF and then let it
+    claim a summary of "every file". Budgeting per page keeps every page's
+    opening, which is enough for a real overview and honest about the rest.
+    """
+    if not pages:
+        return ""
+    total = sum(len(t) for _, t in pages)
+    if total <= budget:
+        return "\n\n".join(f"[p{n}]\n{t}" for n, t in pages)
+    marks = [f"[p{n}]\n" for n, _ in pages]
+    overhead = sum(len(m) for m in marks) + 2 * (len(pages) - 1)
+    per = max(min_per_page, (budget - overhead) // len(pages))
+    shown = sum(min(len(t), per) for _, t in pages)
+    body = "\n\n".join(f"{m}{t[:per]}" for m, (_, t) in zip(marks, pages))
+    return f"{body}\n\n...[truncated: showed {shown} of {total} chars; ask for one page or file to read it fully]"
+
+
+_TIDY_STRIP_RX = re.compile(r"[\s]+")
+
+
+def label_result(name, args, out):
+    """Put the call that produced a result in front of it.
+
+    Without this, nine PDF reads in one turn came back as nine identical-looking
+    blobs and the model could only guess which file was which - which is how
+    "Unit 2_KBR_FFs.pdf" became "Key Block Registers".
+    """
+    args = args or {}
+    parts = []
+    for key in ("path", "folder", "query", "url", "command"):
+        val = args.get(key)
+        if not isinstance(val, str):
+            continue
+        val = _TIDY_STRIP_RX.sub(" ", val).strip()
+        if not val:
+            continue
+        if len(val) > 240:  # keep the tail: the basename is the identifying part
+            val = val[:140] + "..." + val[-100:]
+        parts.append(f"{key}={val}")
+    header = f"[{name}]"
+    if parts:
+        header += " " + " ".join(parts)
+    body = str(out)
+    return f"{header}\n{body}" if body else header
+
+
 def _extract_pages(p):
     """Return ([(page_number, text)], error). Optional deps degrade gracefully."""
     ext = p.suffix.lower()
@@ -2203,6 +2291,38 @@ def looks_like_question(text):
     return bool(text and ("?" in text or _STUDY_Q_RX.match(text)))
 
 
+# Requests that are about the workspace or the session, never about the concept
+# being taught. Study mode must stand aside for these; otherwise its "teach ONE
+# concept, then STOP" template outranks the user's actual words and the agent
+# re-reads the same lecture forever. Matched only against the turn itself.
+_STUDY_YIELD_RX = re.compile(
+    r"\b(?:summar(?:y|ise|ize)|overview|outline|every (?:file|pdf|document|one)|"
+    r"all (?:the )?(?:files|pdfs|documents|notes|chapters|units)|each (?:file|pdf|document)|"
+    r"whole folder|entire folder|this folder|that folder|the folder|folder (?:content|analysis)|"
+    r"read (?:all|every|through)|what(?:'s| is) inside|what(?:'s| is) in (?:each|every|the|this|that)|"
+    r"context|tokens?|window|export|transcript|how many messages|which model|"
+    r"scan|index|list (?:the |all )?files?)\b", re.I)
+
+# A study answer is short and concrete. Long prose that merely mentions a file
+# is someone giving an answer, so it keeps the lesson template.
+_STUDY_ANSWER_WORDS = 24
+
+
+def study_yields(text):
+    """True when this turn is about files, context or admin, not about the concept.
+
+    Deliberately conservative: it only fires on explicit workspace/session
+    vocabulary, so a student answering "from the notes, +3 is 0011" still gets
+    graded instead of being dropped into a folder summary.
+    """
+    words = " ".join(str(text or "").split())
+    if not words or len(words.split()) > _STUDY_ANSWER_WORDS:
+        return False
+    if wants_explanation(words):
+        return False
+    return bool(_STUDY_YIELD_RX.search(words))
+
+
 def study_grade(subject, chunk_id, result, note=""):
     if not subject:
         return "No active subject."
@@ -2322,6 +2442,15 @@ def study_prompt(study, query=""):
     chunk = _study_current(subject, study)
     if not chunk:
         return ""
+    if study_yields(query):
+        # The user asked about the workspace or the session, not the concept.
+        # Say so plainly and hand the turn back, keeping the session intact.
+        return (f"[STUDY MODE - standing aside for this turn] Subject: {subject['title']} - "
+                f"{chunk['title']} (p{chunk.get('page', 1)}).\n"
+                "The user did not ask about this concept. Do NOT teach it, do not repeat an "
+                "earlier explanation, and do not quiz. Answer their actual request using tools "
+                "and real output. The session is still open: go back to teaching only when they "
+                "answer a check question or ask to continue.")
     due = len(_study_due(subject))
     sch = subject.get("schedule", {}).get(chunk["id"], {})
     tutor = (study.get("mode") == "tutor" or wants_explanation(query)
@@ -2644,6 +2773,36 @@ def _ram_warning():
     return ""
 
 
+def context_usage_line():
+    """One honest line about how full the window is, or "" when unmeasured."""
+    used = int(state.get("prompt_tokens") or 0)
+    ctx = int(state.get("ctx") or 0)
+    if not used or not ctx:
+        return ""
+    pct = min(100, round(used * 100 / ctx))
+    return (f"[CONTEXT] {used:,} of {ctx:,} tokens used ({pct}%); "
+            f"{max(0, ctx - used):,} left for this reply.")
+
+
+def trim_tool_output(result, spent, budget=None):
+    """Keep a single turn's tool output inside the window.
+
+    Nine PDF reads at once used to shove the whole conversation out of the
+    context. Once the turn's budget is gone, say so instead of silently cutting.
+    """
+    budget = MAX_TURN_TOOL_CHARS if budget is None else budget
+    left = max(0, budget - spent)
+    text = str(result)
+    if len(text) <= left:
+        return text, spent + len(text)
+    if left < 500:
+        return ("Tool budget for this turn is used up. Answer with what you already "
+                "have, or ask the user before reading more.", spent)
+    cut = text[:left]
+    note = f"\n...[trimmed: {len(text)} chars total, turn budget reached]"
+    return cut + note, budget
+
+
 def context_message(messages=None, study=None, summary=None):
     """Volatile per-turn context: clock, cwd, recall, summary, and study mode.
 
@@ -2671,6 +2830,9 @@ def context_message(messages=None, study=None, summary=None):
     sp = study_prompt(study, query)
     if sp:
         parts.append(sp)
+    usage = context_usage_line()
+    if usage:
+        parts.append(usage)
     parts.append(f"[BODY NOW] {body_status()}")
     return {"role": "system", "content": "\n\n".join(parts)}
 
@@ -3131,6 +3293,7 @@ def main():
         nudged_repeat = nudged_plan = 0
         try:
             seen = Counter()
+            turn_chars = 0
             print(f"\n{NAME}: ", end="", flush=True)
             final_text = ""
             for _ in range(MAX_TOOL_ROUNDS):
@@ -3167,7 +3330,8 @@ def main():
                     if seen[sig] >= 2:
                         result = "You already ran that exact call. Use the result above and try something different."
                     else:
-                        result = call_tool(name, args)
+                        result = label_result(name, args, call_tool(name, args))
+                        result, turn_chars = trim_tool_output(result, turn_chars)
                     first = next((ln for ln in result.splitlines() if ln.strip()), "")
                     print(f"  -> {first[:160]}", flush=True)
                     messages.append({"role": "tool", "tool_name": name, "content": result})

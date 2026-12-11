@@ -333,6 +333,7 @@ def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label="
         F.state["tainted"] = True
     msgs.append(entry)
     trace, final_text, seen = [], "", {}
+    turn_chars = 0
     streamed = [False]
     nudges = []
     if F.is_continuation(user_text) and F.promises_action(prior_answer):
@@ -405,7 +406,8 @@ def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label="
             if seen[sig] >= 2:
                 result = "You already ran that exact call. Use the result above and try something different."
             else:
-                result = F.call_tool(name, args)
+                result = F.label_result(name, args, F.call_tool(name, args))
+                result, turn_chars = F.trim_tool_output(result, turn_chars)
             first = next((ln for ln in str(result).splitlines() if ln.strip()), "")
             trace.append({"tool": name, "result": trace_line(first)})
             msgs.append({"role": "tool", "tool_name": name, "content": str(result)})
@@ -492,6 +494,29 @@ class DeltaSink:
             self.alive = False
 
 
+def context_usage():
+    """How full the context window is, in the shape both the UI and the page want."""
+    used = int(F.state.get("prompt_tokens") or 0)
+    ctx = int(F.state.get("ctx") or 0)
+    percent = round(min(100.0, used * 100.0 / ctx), 1) if ctx else 0.0
+    return {"prompt_tokens": used, "ctx": ctx, "percent": percent,
+            "eval_tokens": int(F.state.get("eval_tokens") or 0)}
+
+
+def state_payload():
+    chat = current_chat()
+    return json.dumps({
+        "name": F.NAME, "model": F.state["model"], "ctx": F.state["ctx"],
+        "body": F.body_status(), "tts": TTS_ENGINE.available(),
+        "voices": TTS_ENGINE.voices(), "current_voice": TTS_ENGINE.voice,
+        "stt": stt.info() if stt else {"available": False},
+        "model_loaded": bool(STATE.get("model_loaded")),
+        "chat": {"id": chat["id"], "title": chat.get("title") or "New chat"},
+        "study": F.state.get("study"),
+        "usage": context_usage(),
+    })
+
+
 def _html_with_token(path):
     html = path.read_text(encoding="utf-8")
     snippet = f"<script>window.FRIDAY_TOKEN={json.dumps(TOKEN)};</script>"
@@ -560,16 +585,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._send(500, f"Missing simple_chat.html: {e}", "text/plain; charset=utf-8")
         elif route == "/api/state":
-            chat = current_chat()
-            self._send(200, json.dumps({
-                "name": F.NAME, "model": F.state["model"], "ctx": F.state["ctx"],
-                "body": F.body_status(), "tts": TTS_ENGINE.available(),
-                "voices": TTS_ENGINE.voices(), "current_voice": TTS_ENGINE.voice,
-                "stt": stt.info() if stt else {"available": False},
-                "model_loaded": bool(STATE.get("model_loaded")),
-                "chat": {"id": chat["id"], "title": chat.get("title") or "New chat"},
-                "study": F.state.get("study"),
-            }))
+            self._send(200, state_payload())
         elif route == "/api/chats":
             self._send(200, json.dumps({
                 "chats": F.list_saved_chats(),
