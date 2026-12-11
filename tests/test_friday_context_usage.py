@@ -49,6 +49,38 @@ class TestContextUsage:
         assert usage["percent"] == 0.0
 
 
+class TestEstimatesAreLabelled:
+    def test_an_estimate_says_so_to_the_model_and_the_page(self, server, monkeypatch):
+        monkeypatch.setitem(server.F.state, "prompt_tokens", 1000)
+        monkeypatch.setitem(server.F.state, "ctx", 49152)
+        monkeypatch.setitem(server.F.state, "usage_estimated", True)
+
+        assert server.context_usage()["estimated"] is True
+        assert "about" in server.F.context_usage_line()
+
+    def test_a_measured_turn_is_not_labelled(self, server, monkeypatch):
+        monkeypatch.setitem(server.F.state, "prompt_tokens", 1000)
+        monkeypatch.setitem(server.F.state, "ctx", 49152)
+        monkeypatch.setitem(server.F.state, "usage_estimated", False)
+
+        assert server.context_usage()["estimated"] is False
+        assert "about" not in server.F.context_usage_line()
+
+    def test_opening_a_saved_chat_estimates_instead_of_showing_a_stale_zero(
+            self, server, monkeypatch):
+        chat = {"id": "old", "title": "Old", "messages": [
+            {"role": "user", "content": "hello " * 300},
+            {"role": "assistant", "content": "hi " * 300}]}
+        monkeypatch.setattr(server.F, "load_chat", lambda cid: chat)
+        monkeypatch.setitem(server.F.state, "ctx", 49152)
+
+        server.open_chat("old")
+
+        usage = server.context_usage()
+        assert usage["prompt_tokens"] > 0
+        assert usage["estimated"] is True
+
+
 class TestStateEndpoint:
     def test_state_carries_usage(self, server, monkeypatch):
         monkeypatch.setitem(server.F.state, "prompt_tokens", 500)

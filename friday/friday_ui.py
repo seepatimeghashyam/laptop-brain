@@ -1,5 +1,5 @@
 """
-FRIDAY Orb UI - a local web face for the FRIDAY agent (the mind of this laptop).
+FRIDAY UI - a local web face for the FRIDAY agent (the mind of this laptop).
 
 Run:  python friday/friday_ui.py   (from the repo root)
 Then open  http://127.0.0.1:8765  (it opens automatically).
@@ -38,8 +38,7 @@ except Exception:  # pragma: no cover - missing optional dependency
 HOST = "127.0.0.1"
 PORT = 8765
 HERE = Path(__file__).resolve().parent
-HTML_FILE = HERE / "friday_ui.html"
-SIMPLE_HTML_FILE = HERE / "simple_chat.html"
+HTML_FILE = HERE / "chat.html"
 MAX_SPEAK_CHARS = 2000
 DEFAULT_TTS_RATE = 175
 MAX_BODY_BYTES = 20 * 1024 * 1024  # a 12 MB image becomes ~16 MB of base64
@@ -339,7 +338,8 @@ def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label="
     if F.is_continuation(user_text) and F.promises_action(prior_answer):
         nudges.append("[PROGRESS] The user approved the action you promised last turn. "
                       "Call the tool now instead of describing the plan again.")
-    nudged_repeat = nudged_plan = 0
+    nudged_repeat = nudged_plan = nudged_read = 0
+    read_happened = False
 
     def push(chunk):
         if on_delta and chunk:
@@ -372,6 +372,7 @@ def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label="
             native.extend(m.tool_calls or [])
             if getattr(chunk, "prompt_eval_count", None):
                 F.state["prompt_tokens"] = chunk.prompt_eval_count
+                F.state["usage_estimated"] = False
             if getattr(chunk, "eval_count", None):
                 F.state["eval_tokens"] = chunk.eval_count
         if printer:
@@ -383,6 +384,15 @@ def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label="
         if not calls:
             calls, text = F.extract_tool_calls(text)
         if not calls:
+            if (F.asked_for_contents(user_text) and not read_happened
+                    and nudged_read < 1):
+                nudged_read += 1
+                nudges.append("[PROGRESS] You answered without reading anything. "
+                              "A filename is not its contents: call read_file on each file "
+                              "that matters, then base your summary only on the text it "
+                              "returns. If a file truly cannot be read, say so instead of "
+                              "guessing what it holds.")
+                continue
             if F.is_plan_only(text) and nudged_plan < 1:
                 nudged_plan += 1
                 nudges.append("[PROGRESS] You described an action but did not call a tool. "
@@ -408,6 +418,8 @@ def run_turn(user_text, on_delta=None, on_status=None, image=None, image_label="
             else:
                 result = F.label_result(name, args, F.call_tool(name, args))
                 result, turn_chars = F.trim_tool_output(result, turn_chars)
+                if name in F.CONTENT_TOOLS:
+                    read_happened = True
             first = next((ln for ln in str(result).splitlines() if ln.strip()), "")
             trace.append({"tool": name, "result": trace_line(first)})
             msgs.append({"role": "tool", "tool_name": name, "content": str(result)})
@@ -427,6 +439,11 @@ def open_chat(cid=None):
     STATE["messages"] = list(chat.get("messages") or [])
     STATE["summary"] = chat.get("summary") or ""
     F.state["summary"] = STATE["summary"]
+    # The header reports context use immediately; Ollama corrects it on the next turn.
+    F.state["prompt_tokens"] = F.est(F.system_prompt()) + sum(
+        F.msg_tokens(m) for m in STATE["messages"])
+    F.state["eval_tokens"] = 0
+    F.state["usage_estimated"] = True
     return chat
 
 
@@ -500,7 +517,8 @@ def context_usage():
     ctx = int(F.state.get("ctx") or 0)
     percent = round(min(100.0, used * 100.0 / ctx), 1) if ctx else 0.0
     return {"prompt_tokens": used, "ctx": ctx, "percent": percent,
-            "eval_tokens": int(F.state.get("eval_tokens") or 0)}
+            "eval_tokens": int(F.state.get("eval_tokens") or 0),
+            "estimated": bool(F.state.get("usage_estimated"))}
 
 
 def state_payload():
@@ -572,18 +590,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         STATE["last_seen"] = time.time()
         route = urlparse(self.path).path
-        if route in ("/", "/index.html", "/orb", "/chat"):
+        if route in ("/", "/index.html", "/chat"):
             cancel_unload()
-        if route in ("/", "/index.html", "/orb"):
+        if route in ("/", "/index.html", "/chat"):
             try:
                 self._send(200, _html_with_token(HTML_FILE), "text/html; charset=utf-8")
             except Exception as e:
-                self._send(500, f"Missing friday_ui.html: {e}", "text/plain; charset=utf-8")
-        elif route == "/chat":
-            try:
-                self._send(200, _html_with_token(SIMPLE_HTML_FILE), "text/html; charset=utf-8")
-            except Exception as e:
-                self._send(500, f"Missing simple_chat.html: {e}", "text/plain; charset=utf-8")
+                self._send(500, f"Missing chat.html: {e}", "text/plain; charset=utf-8")
         elif route == "/api/state":
             self._send(200, state_payload())
         elif route == "/api/chats":
@@ -673,6 +686,7 @@ class Handler(BaseHTTPRequestHandler):
                         chat = current_chat()
                     self.event({
                         "type": "done", "reply": reply, "trace": trace, "body": F.body_status(),
+                        "usage": context_usage(),
                         "chat": {"id": chat["id"], "title": chat.get("title") or "New chat"},
                     })
                 except OSError:
@@ -684,7 +698,8 @@ class Handler(BaseHTTPRequestHandler):
                         pass
                 return
             if not text:
-                self._send(200, json.dumps({"reply": "", "trace": [], "body": F.body_status()}))
+                self._send(200, json.dumps({"reply": "", "trace": [], "body": F.body_status(),
+                                            "usage": context_usage()}))
                 return
             with _lock:
                 try:
@@ -694,6 +709,7 @@ class Handler(BaseHTTPRequestHandler):
                 chat = current_chat()
             self._send(200, json.dumps({
                 "reply": reply, "trace": trace, "body": F.body_status(),
+                "usage": context_usage(),
                 "chat": {"id": chat["id"], "title": chat.get("title") or "New chat"},
             }))
         elif route == "/api/speak":
@@ -868,7 +884,7 @@ def main():
         print(f"[uploads] cleanup skipped: {e}")
     open_fresh_chat()
     url = f"http://{HOST}:{PORT}/"
-    print(f"{F.NAME} orb UI: {url}")
+    print(f"{F.NAME} UI: {url}")
     print(f"Model {F.state['model']} | ctx {F.state['ctx']} | 'Ctrl+C' to stop")
     if TTS_ENGINE.available():
         print(f"[tts] voice: {TTS_ENGINE.voice}")

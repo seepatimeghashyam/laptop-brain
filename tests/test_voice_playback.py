@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 FRIDAY_DIR = ROOT / "friday"
-PAGES = ("friday_ui.html", "simple_chat.html")
+PAGES = ("chat.html",)
 
 
 def _html(name):
